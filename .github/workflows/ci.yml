@@ -1,0 +1,35 @@
+name: ci
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and run measurement suite (C++17, stdlib only)
+        run: |
+          set -o pipefail
+          make test CXX=g++ 2>&1 | tee out.txt
+      - name: Every suite green
+        run: test "$(grep -c 'ALL GREEN' out.txt)" -eq 9
+      - name: Golden numbers present and within tolerance
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+          gold = {  # name: (classical, sigma_delta, tol)
+            "biased_walk_t2_1024_seed_8": (0.7832, 0.1897, 1e-3),
+            "noisy_ramp_confirmed_1024_seed_42": (0.962891, -0.092215, 1e-4),
+          }
+          txt = open("out.txt").read(); bad = 0
+          for name, (c, s, tol) in gold.items():
+              m = re.search(rf"{name} .*classical=(\S+) sigma_delta=(\S+)", txt)
+              if not m: print("MISSING", name); bad = 1; continue
+              gc, gs = map(float, m.groups())
+              if abs(gc - c) > tol or abs(gs - s) > tol:
+                  print("DRIFT", name, gc, gs); bad = 1
+          sys.exit(bad)
+          EOF
