@@ -419,13 +419,38 @@ static void polarity_scale_probe() {
     expect(std::fabs(e0.classical - e_int.classical) < 1e-6f, "double and int64 classical agree");
     expect(ep.classical == e0.classical && ep.sigma_delta == e0.sigma_delta, "positive scale leaves evidence");
     expect(ep.confirmed == e0.confirmed && ep.suggested == e0.suggested, "positive scale leaves the decision");
-    // Ties sit on the non-above side of `value > 0`, so negating a series with
-    // plateaus does not negate sigma_delta. This vector has zero steps.
-    expect(std::fabs(en.classical - e0.classical) < 1e-6f, "negative scale leaves classical");
-    expect(std::fabs(en.sigma_delta) < 1e-6f, "this tied vector's sigma collapses under negation");
-    expect(!en.confirmed && en.suggested == dual_residual::Talent::None,
-           "this tied vector is no longer confirmed after negation");
-    expect(e0.confirmed, "baseline of the tied vector is confirmed");
+
+    // Open correction, not a sign law. On this one legacy vector, * -2.5 flips
+    // every polarity sample and does not flip the sign of sigma_delta.
+    // See docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
+    float pol[512], pol_neg[512];
+    int tlen = dual_residual::detail::polarity_stream_strided(x.data(), x.size(), 1, pol, 512);
+    int tlen_neg = dual_residual::detail::polarity_stream_strided(neg.data(), neg.size(), 1, pol_neg, 512);
+    expect(tlen == 512 && tlen_neg == 512, "biased_walk polarity uses the 512-sample cap");
+    int polarity_mismatches = 0;
+    for (int i = 0; i < tlen; ++i) {
+        if (pol[i] != -pol_neg[i]) ++polarity_mismatches;
+    }
+    auto events = dual_residual::detail::compute(pol, tlen, 0.f);
+    auto events_neg = dual_residual::detail::compute(pol_neg, tlen_neg, 0.f);
+    std::printf("  polarity mismatches under * -2.5: %d / %d\n", polarity_mismatches, tlen);
+    std::printf("  n_events %d -> %d  even_mean %+.6f -> %+.6f  odd_mean %+.6f -> %+.6f\n",
+                events.n_events, events_neg.n_events, events.even_mean, events_neg.even_mean,
+                events.odd_mean, events_neg.odd_mean);
+    expect(polarity_mismatches == 0, "per-step polarities flip exactly under * -2.5");
+    expect(std::fabs(e0.classical - 0.7832f) < 1e-3f, "baseline classical is the legacy 0.7832 golden");
+    expect(en.classical == e0.classical, "classical is unchanged by * -2.5 on this vector");
+    expect(std::fabs(e0.sigma_delta - 0.1897f) < 1e-3f, "baseline sigma is the legacy 0.1897 golden");
+    expect(en.sigma_delta == 0.f, "sigma_delta on this negated vector is 0, not -0.1897");
+    expect(std::fabs(en.sigma_delta + e0.sigma_delta) > 0.1f,
+           "this vector does not flip the sign of sigma_delta");
+    expect(e0.confirmed && !en.confirmed, "confirmed goes from 1 to 0 on this negated vector");
+    expect(events.n_events == 116 && events_neg.n_events == 75,
+           "even-indexed event count goes from 116 to 75");
+    expect(std::fabs(events.even_mean + 0.37931034f) < 1e-5f, "baseline even mean");
+    expect(std::fabs(events.odd_mean + 0.5689655f) < 1e-5f, "baseline odd mean");
+    expect(events_neg.even_mean == 1.f && events_neg.odd_mean == 1.f,
+           "negated even and odd means are both 1");
 
     std::mt19937_64 rng(1);
     std::normal_distribution<double> nd(0.0, 1.0);
@@ -436,10 +461,11 @@ static void polarity_scale_probe() {
     auto etn = drs::evidence_1d(tie_free.data(), tie_free.size());
     std::printf("  tie-free gaussian  classical=%.6f sigma=%+.6f  negated classical=%.6f sigma=%+.6f\n",
                 et.classical, et.sigma_delta, etn.classical, etn.sigma_delta);
+    // Both sides are zero, so this draw does not test a sign flip of a nonzero sigma.
     expect(et.classical == 1.f && et.sigma_delta == 0.f && !et.confirmed,
-           "no consecutive ties => classical 1, sigma 0, not confirmed");
+           "this tie-free draw has classical 1, sigma 0, and is not confirmed");
     expect(etn.classical == 1.f && etn.sigma_delta == 0.f && !etn.confirmed,
-           "negating a tie-free series keeps the degenerate evidence");
+           "negating this tie-free draw still has classical 1 and sigma 0");
 }
 
 int main() {

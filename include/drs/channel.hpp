@@ -41,9 +41,8 @@
 // decision is then always "not confirmed". Ties are what make sigma_delta
 // nonzero; the original test vectors are integers and have ties.
 //
-// Negative scaling flips strict inequalities but does not act as an odd map
-// on sigma_delta once ties are present. A polarity 0 stays on the non-above
-// side of the test `value > 0`, so the crossing set is not mirrored.
+// Do not assume that negating a series negates sigma_delta. That claim is an
+// open correction: docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
 //
 // quantize_step > 0 maps each real series onto a fixed absolute grid,
 //   q_t = round(x_t / step),

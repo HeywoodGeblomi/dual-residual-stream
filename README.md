@@ -47,10 +47,14 @@ Thresholds `0.04 / 0.005 / 0.1 / 0.2` are the upstream constants.
 
 Two facts about that definition matter for real channels.
 
-- A strictly varying series has no consecutive ties, so the polarity stream is in `{+1, -1}`. The even-indexed crossing values are then constant, **σ_Δ is identically 0**, and classical is 1. The decision is "not confirmed" on every such series. Ties are what make σ_Δ nonzero. The upstream vectors are integers and have ties.
-- Multiplying a series by `λ > 0` does not change any comparison, so the whole `Evidence` value is unchanged. Multiplying by `λ < 0` flips strict inequalities and leaves classical unchanged, but it does not negate σ_Δ once ties are present: a polarity 0 stays on the non-above side of `value > 0`. On `biased_walk_t2` (seed 8) the sign flip takes σ_Δ from `+0.189655` to `0` and drops T2 to `None`.
+- A strictly varying series has no consecutive ties, so the polarity stream is in `{+1, -1}`. For that stream the even-indexed crossing values are constant, **σ_Δ is identically 0**, and classical is 1. The decision is "not confirmed" on every such series. Ties are what make σ_Δ nonzero. The upstream vectors are integers and have ties.
+- Multiplying a series by `λ > 0` does not change any comparison, so the whole `Evidence` value is unchanged. Negating a series is not known to flip the sign of σ_Δ. That claim is an open correction: [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md).
 
 Real residual coordinates almost never tie. The channel API therefore has two calls. `measure_channel` with the default step runs the primitive on the real series and, on this decoder, returns the degenerate evidence above. Passing a positive `quantize_step` first maps each series by `round(x / step)` and then calls the same primitive. That grid is only an adapter so the integer primitive can see real series. The legacy path does not quantize. The invariance sweep freezes the step from the baseline of each channel (`max |x| / 3.5`, nudged if a sample sits on a bin edge) and reuses it for every gauge element, so a scaling can cross bins.
+
+## Corrections
+
+- [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md). Open. Do not treat "negating the array flips the sign of σ_Δ" as established.
 
 ## Channels
 
