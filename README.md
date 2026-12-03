@@ -32,6 +32,7 @@ include/drs/channel.hpp             raw and frame-free series, then the primitiv
 tests/test_legacy_repro.cpp         legacy path on the upstream vectors
 tests/test_invariance.cpp           gauge laws and the invariance tables
 tests/test_sigma_negation.cpp       negation of σ_Δ, pinned to the legacy definition
+tests/test_orthogonal_frame.cpp     det -1 frames and -I on the toy decoder
 python/checkpoint_gauge.py          optional real-checkpoint gauge (not in make test)
 tools/series_evidence.cpp           batches the legacy primitive for that script
 Makefile
@@ -88,7 +89,7 @@ The group, per §3.4:
 | (g3) head π | swaps heads inside a key-value group | the multiset of head readings |
 | (g3) neuron π | cycles neurons inside a block | the multiset of neuron readings |
 
-`R` is drawn in `SO(d)` (determinant `+1`). The paper's (g4) is the full `O(d)`; a reflection preserves the same norms, inner products, and logits. The sweep uses positive `λ`. The paper allows every nonzero real; `silu(z) - silu(-z) = z`, so flipping the **gate** is not a symmetry, while flipping the sign of `λ` on `(ℓ, c)` still preserves the function. One negative-`λ` probe checks that. (g5) and (g6) are not applied: outputs are logits and `ε = 1e-5 > 0`.
+The factor named \(R\) in the main sweep is drawn in `SO(d)`. The paper's (g4) is the full `O(d)`. `tests/test_orthogonal_frame.cpp` also draws det `-1` elements. \(\det(-I)=+1\) at the even widths used here, so `-I` is not that reflection. A reflection preserves norms, inner products, write norms, and logits at float64 rounding. The sweep uses positive `λ`. The paper allows every nonzero real; `silu(z) - silu(-z) = z`, so flipping the **gate** is not a symmetry, while flipping the sign of `λ` on `(ℓ, c)` still preserves the function. One negative-`λ` probe checks that. (g5) and (g6) are not applied: outputs are logits and `ε = 1e-5 > 0`.
 
 Swapping two heads across groups without their `K` and `P` is not in the group. The test checks that this moves the logits, and that a real key-value group swap (which moves `K`, `P`, and the heads together) does not.
 
@@ -231,6 +232,8 @@ Max absolute logit change after absorbing the gains: float32 `5.60e-5`, float64 
 | cross-group head swap, not in G | 32.496 | 32.496 |
 
 In-group factors stay under `1.3e-11` in float64 and under `7.3e-3` in float32. `max |RᵀR − I|` for the float64 rotation is `1.33e-15`. Applying `R = I` through the same weight updates gives logit change `0`. The out-of-group swap moves logits by 32.5 in both dtypes.
+
+`-I` (determinant `+1` at `d = 576`), a pure Householder, and a rotation times that Householder are in `orthogonal_frame` of the results file. Float64 logit changes are `0`, `8.68e-13`, and `1.84e-12`. Write norms and token norms stay at rounding level. Exact σ_Δ of the raw coordinates stays 0, because those series have no ties.
 
 ### Float64 verdict
 
