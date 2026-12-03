@@ -1,0 +1,990 @@
+{
+  "model": "HuggingFaceTB/SmolLM2-135M",
+  "tokens": 64,
+  "seed": 20261203,
+  "torus_commute": 2.220446049250313e-16,
+  "float32_ties": {
+    "residual": {
+      "pairs": 1088640,
+      "ties": 0,
+      "series": 17280,
+      "series_with_tie": 0
+    },
+    "head": {
+      "pairs": 1088640,
+      "ties": 4,
+      "series": 17280,
+      "series_with_tie": 4
+    },
+    "neuron": {
+      "pairs": 2903040,
+      "ties": 0,
+      "series": 46080,
+      "series_with_tie": 0
+    },
+    "degeneracy": {
+      "residual raw": {
+        "series": 17280,
+        "degenerate": 17280,
+        "max_classical_gap": 0.0,
+        "max_abs_sigma": 0.0,
+        "confirmed": 0
+      },
+      "head value raw": {
+        "series": 17280,
+        "degenerate": 17276,
+        "max_classical_gap": 0.0158730149269104,
+        "max_abs_sigma": 0.10000002384185791,
+        "confirmed": 1
+      },
+      "neuron hidden": {
+        "series": 46080,
+        "degenerate": 46080,
+        "max_classical_gap": 0.0,
+        "max_abs_sigma": 0.0,
+        "confirmed": 0
+      }
+    },
+    "seq": 64,
+    "layers": 30,
+    "d_model": 576,
+    "heads": 9,
+    "d_v": 64,
+    "d_ff": 1536
+  },
+  "bfloat16_ties": {
+    "residual": {
+      "pairs": 1088640,
+      "ties": 1549,
+      "series": 17280,
+      "series_with_tie": 1447
+    },
+    "head": {
+      "pairs": 1088640,
+      "ties": 8830,
+      "series": 17280,
+      "series_with_tie": 3192
+    },
+    "neuron": {
+      "pairs": 2903040,
+      "ties": 2584,
+      "series": 46080,
+      "series_with_tie": 2481
+    },
+    "degeneracy": {
+      "residual raw": {
+        "series": 17280,
+        "degenerate": 15833,
+        "max_classical_gap": 0.0952380895614624,
+        "max_abs_sigma": 0.2222222089767456,
+        "confirmed": 354
+      },
+      "head value raw": {
+        "series": 17280,
+        "degenerate": 14088,
+        "max_classical_gap": 1.0,
+        "max_abs_sigma": 0.5,
+        "confirmed": 723
+      },
+      "neuron hidden": {
+        "series": 46080,
+        "degenerate": 43599,
+        "max_classical_gap": 0.0476190447807312,
+        "max_abs_sigma": 0.2222222089767456,
+        "confirmed": 615
+      }
+    },
+    "seq": 64,
+    "layers": 30,
+    "d_model": 576,
+    "heads": 9,
+    "d_v": 64,
+    "d_ff": 1536
+  },
+  "fp32_logits": {
+    "absorb": 5.602836608886719e-05,
+    "factors": {
+      "R": 0.0005025863647460938,
+      "A": 5.435943603515625e-05,
+      "B": 0.001605987548828125,
+      "lambda": 0.000133514404296875,
+      "head_pi": 5.340576171875e-05,
+      "neuron_pi": 4.9591064453125e-05,
+      "all": 0.007211208343505859
+    },
+    "cross_group": 32.495673179626465,
+    "tied_cloned": true
+  },
+  "fp64_logits": {
+    "absorb": 0.0,
+    "factors": {
+      "R": 5.197669440271113e-05,
+      "A": 0.0,
+      "B": 5.868618192295116e-06,
+      "lambda": 0.0,
+      "head_pi": 0.0,
+      "neuron_pi": 0.0,
+      "all": 0.0001084516168061711
+    },
+    "cross_group": 32.49573200345238,
+    "tied_cloned": true
+  },
+  "steps": {
+    "residual raw": 5508.39367125057,
+    "residual norm": 5536.590336286913,
+    "residual inner": 1430587.7483656474,
+    "head value raw": 2.1728974411343263,
+    "head contrib norm": 31.144041265594012,
+    "neuron hidden": 748.4400962450645,
+    "neuron contrib norm": 4392.681820428932
+  },
+  "verdict": {
+    "residual raw": {
+      "R": {
+        "series": 20107.8664655333,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "break"
+      },
+      "A": {
+        "series": 2.2737367544323206e-13,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 7.768370738858721e-05,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 7.275957614183426e-12,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 3.410605131648481e-13,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "neuron_pi": {
+        "series": 4.547473508864641e-13,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "all": {
+        "series": 20156.574811913328,
+        "scale": 19279.377849376997,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "break"
+      }
+    },
+    "residual norm": {
+      "R": {
+        "series": 0.0033651502653810894,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 2.2737367544323206e-13,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 0.00011489569840250624,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 1.0913936421275139e-11,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 4.547473508864641e-13,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "neuron_pi": {
+        "series": 3.410605131648481e-13,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "all": {
+        "series": 0.006873717998587381,
+        "scale": 19378.066177004195,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      }
+    },
+    "residual inner": {
+      "R": {
+        "series": 0.4429436819627881,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 1.862645149230957e-09,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 0.099230149644427,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 2.7939677238464355e-09,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 2.3283064365386963e-09,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "neuron_pi": {
+        "series": 9.313225746154785e-10,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "all": {
+        "series": 1.2037268849089742,
+        "scale": 5007057.1192797655,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      }
+    },
+    "head value raw": {
+      "R": {
+        "series": 3.9165968352961045e-06,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.1428571492433548,
+          "confirmed": 2,
+          "talent": 2
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 3.375077994860476e-14,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 17.908064025062004,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.7936508059501648,
+          "sigma": 1.0,
+          "confirmed": 333,
+          "talent": 335
+        },
+        "multiset": {
+          "classical": 0.3492063879966736,
+          "sigma": 1.0,
+          "confirmed": 343,
+          "talent": 344
+        },
+        "verdict": "break"
+      },
+      "lambda": {
+        "series": 0.0,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 6.962063108301328,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.4761904776096344,
+          "sigma": 1.0,
+          "confirmed": 18,
+          "talent": 18
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "perm"
+      },
+      "neuron_pi": {
+        "series": 0.0,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "all": {
+        "series": 17.613303711531312,
+        "scale": 7.605141043970142,
+        "indexed": {
+          "classical": 0.7936508059501648,
+          "sigma": 1.0,
+          "confirmed": 339,
+          "talent": 341
+        },
+        "multiset": {
+          "classical": 0.3492063581943512,
+          "sigma": 1.0,
+          "confirmed": 347,
+          "talent": 347
+        },
+        "verdict": "break"
+      }
+    },
+    "head contrib norm": {
+      "R": {
+        "series": 5.085027264328801e-05,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 3.907985046680551e-13,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 3.7179005857979064e-05,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 0.0,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 70.32427874716984,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.3968254029750824,
+          "sigma": 0.4285714328289032,
+          "confirmed": 6,
+          "talent": 6
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "perm"
+      },
+      "neuron_pi": {
+        "series": 0.0,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "all": {
+        "series": 70.32427965891554,
+        "scale": 109.00414442957904,
+        "indexed": {
+          "classical": 0.3968254029750824,
+          "sigma": 0.4285714328289032,
+          "confirmed": 6,
+          "talent": 6
+        },
+        "multiset": {
+          "classical": 0.0158730149269104,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "break"
+      }
+    },
+    "neuron hidden": {
+      "R": {
+        "series": 0.0004247860089101607,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 0.0,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 1.5193996695472833e-05,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 1833.6782358004089,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "break"
+      },
+      "head_pi": {
+        "series": 0.0,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "neuron_pi": {
+        "series": 2619.523587276511,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "perm"
+      },
+      "all": {
+        "series": 4453.2027988956725,
+        "scale": 2619.540336857726,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "break"
+      }
+    },
+    "neuron contrib norm": {
+      "R": {
+        "series": 0.0019272871541033965,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "A": {
+        "series": 0.0,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "B": {
+        "series": 3.439112934700006e-05,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "lambda": {
+        "series": 9.094947017729282e-12,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "head_pi": {
+        "series": 0.0,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "inv"
+      },
+      "neuron_pi": {
+        "series": 15374.30765575405,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "perm"
+      },
+      "all": {
+        "series": 15374.311024691435,
+        "scale": 15374.386371501263,
+        "indexed": {
+          "classical": 0.01587301678955555,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "multiset": {
+          "classical": 0.0,
+          "sigma": 0.0,
+          "confirmed": 0,
+          "talent": 0
+        },
+        "verdict": "perm"
+      }
+    }
+  }
+}

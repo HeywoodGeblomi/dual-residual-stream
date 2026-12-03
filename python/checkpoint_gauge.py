@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""Channel measurements and the LLaMA gauge on a real checkpoint.
+
+Not part of `make test`. Needs torch, transformers, and g++.
+
+The checkpoint is HuggingFaceTB/SmolLM2-135M (LlamaForCausalLM, Apache-2.0).
+Weights stay in the Hugging Face cache and are not committed.
+
+HF Llama RoPE pairs coordinate i with i+head_dim/2 (rotate_half). The rotary
+torus is built on those planes so it commutes with this checkpoint's RoPE.
+RMSNorm gains are absorbed into the maps that read them (arXiv:2612.02679
+§3.3) and the norm scales are set to 1 before the gauge of §3.4 is applied.
+A tied lm_head is cloned first so the final gain is absorbed only into the
+unembedding.
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+
+ROOT = Path(__file__).resolve().parents[1]
+CPP = ROOT / "tools" / "series_evidence.cpp"
+BIN = ROOT / "build" / "series_evidence"
+MODEL_ID = "HuggingFaceTB/SmolLM2-135M"
+SEED = 20261203
+MAX_TOKENS = 64
+
+FACTORS = ("R", "A", "B", "lambda", "head_pi", "neuron_pi", "all")
+
+
+def compile_evidence() -> None:
+    BIN.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(
+        ["g++", "-std=c++17", "-O2", f"-I{ROOT / 'legacy'}", str(CPP), "-o", str(BIN)]
+    )
+
+
+def evidence_batch(series: torch.Tensor) -> dict[str, torch.Tensor]:
+    """series: (n, T) float tensor. Returns classical, sigma, confirmed, talent."""
+    arr = series.detach().to(dtype=torch.float64, device="cpu").contiguous()
+    n, length = arr.shape
+    payload = struct.pack("<ii", n, length) + arr.numpy().tobytes()
+    proc = subprocess.run([str(BIN)], input=payload, capture_output=True, check=True)
+    need = n * (4 + 4 + 4 + 4)
+    if len(proc.stdout) != need:
+        raise RuntimeError(f"evidence cli wrote {len(proc.stdout)} bytes, expected {need}")
+    classical = torch.empty(n)
+    sigma = torch.empty(n)
+    confirmed = torch.empty(n, dtype=torch.int32)
+    talent = torch.empty(n, dtype=torch.int32)
+    off = 0
+    for i in range(n):
+        classical[i], sigma[i], confirmed[i], talent[i] = struct.unpack_from("<ffii", proc.stdout, off)
+        off += 16
+    return {
+        "classical": classical,
+        "sigma": sigma,
+        "confirmed": confirmed,
+        "talent": talent,
+    }
+
+
+def check_evidence_cli() -> None:
+    # The C++ suite pins the legacy goldens. This only checks that the batch CLI runs.
+    series = torch.tensor([[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]], dtype=torch.float64)
+    out = evidence_batch(series)
+    if not (out["classical"][0] > 0 and out["sigma"][0] == 0 and out["confirmed"][0] == 0):
+        raise RuntimeError(f"evidence cli failed the monotone smoke test: {out}")
+
+
+def patch_softmax_dtype() -> None:
+    """Eager attention in transformers softmaxes in float32. Keep the query dtype."""
+    import transformers.models.llama.modeling_llama as ml
+
+    def eager_attention_forward(
+        module,
+        query,
+        key,
+        value,
+        attention_mask,
+        scaling: float,
+        dropout: float = 0.0,
+        **kwargs,
+    ):
+        key_states = ml.repeat_kv(key, module.num_key_value_groups)
+        value_states = ml.repeat_kv(value, module.num_key_value_groups)
+        attn_weights = torch.matmul(query, key_states.transpose(2, 3)) * scaling
+        if attention_mask is not None:
+            attn_weights = attn_weights + attention_mask
+        attn_weights = nn.functional.softmax(attn_weights, dim=-1, dtype=query.dtype)
+        attn_weights = nn.functional.dropout(attn_weights, p=dropout, training=module.training)
+        attn_output = torch.matmul(attn_weights, value_states)
+        attn_output = attn_output.transpose(1, 2).contiguous()
+        return attn_output, attn_weights
+
+    ml.eager_attention_forward = eager_attention_forward
+    try:
+        from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
+
+        if hasattr(ALL_ATTENTION_FUNCTIONS, "_global_mapping"):
+            ALL_ATTENTION_FUNCTIONS._global_mapping["eager"] = eager_attention_forward
+        elif isinstance(ALL_ATTENTION_FUNCTIONS, dict):
+            ALL_ATTENTION_FUNCTIONS["eager"] = eager_attention_forward
+    except Exception:
+        pass
+
+
+def load_model(dtype: torch.dtype):
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID, dtype=dtype, attn_implementation="eager"
+    )
+    model.eval()
+    return model, tok
+
+
+def prompt_ids(tok) -> torch.Tensor:
+    text = (
+        "The residual stream of a decoder has an inner product and no preferred basis. "
+        "Heads share a value space inside a key-value group, and each SwiGLU neuron "
+        "is a gate, an up projection, and a down projection. "
+    ) * 4
+    ids = tok(text, return_tensors="pt").input_ids
+    if ids.shape[1] < 16:
+        raise RuntimeError(f"prompt tokenized to only {ids.shape[1]} tokens")
+    return ids[:, :MAX_TOKENS]
+
+
+def untie_lm_head(model) -> bool:
+    emb = model.model.embed_tokens.weight
+    head = model.lm_head.weight
+    tied = emb.data_ptr() == head.data_ptr()
+    if tied:
+        model.lm_head.weight = nn.Parameter(head.detach().clone())
+    return tied
+
+
+def absorb_gains(model) -> None:
+    """Fold RMSNorm gains into the following linears and set the gains to 1."""
+    for layer in model.model.layers:
+        g = layer.input_layernorm.weight.data
+        for proj in (
+            layer.self_attn.q_proj,
+            layer.self_attn.k_proj,
+            layer.self_attn.v_proj,
+        ):
+            proj.weight.data.mul_(g.unsqueeze(0))
+        layer.input_layernorm.weight.data.fill_(1)
+        g2 = layer.post_attention_layernorm.weight.data
+        for proj in (layer.mlp.gate_proj, layer.mlp.up_proj):
+            proj.weight.data.mul_(g2.unsqueeze(0))
+        layer.post_attention_layernorm.weight.data.fill_(1)
+    gf = model.model.norm.weight.data
+    model.lm_head.weight.data.mul_(gf.unsqueeze(0))
+    model.model.norm.weight.data.fill_(1)
+
+
+@torch.no_grad()
+def logits_of(model, ids) -> torch.Tensor:
+    return model(ids).logits.detach()
+
+
+@torch.no_grad()
+def capture(model, ids) -> dict[str, torch.Tensor]:
+    cfg = model.config
+    hd = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+    n_heads = cfg.num_attention_heads
+    residuals: list[torch.Tensor] = []
+    heads: list[torch.Tensor] = []
+    neurons: list[torch.Tensor] = []
+    handles = []
+    for layer in model.model.layers:
+        handles.append(
+            layer.register_forward_hook(
+                lambda _m, _i, out, box=residuals: box.append(out.detach())
+            )
+        )
+        handles.append(
+            layer.self_attn.o_proj.register_forward_pre_hook(
+                lambda _m, args, box=heads: box.append(args[0].detach())
+            )
+        )
+        handles.append(
+            layer.mlp.down_proj.register_forward_pre_hook(
+                lambda _m, args, box=neurons: box.append(args[0].detach())
+            )
+        )
+    logits = logits_of(model, ids)
+    for handle in handles:
+        handle.remove()
+    residual = torch.stack(residuals, 0)[:, 0].to(torch.float64)  # L, S, D
+    head = torch.stack(
+        [h.reshape(h.shape[0], h.shape[1], n_heads, hd) for h in heads], 0
+    )[:, 0].permute(0, 2, 1, 3).contiguous().to(torch.float64)  # L, H, S, Dv
+    neuron = torch.stack(neurons, 0)[:, 0].to(torch.float64)  # L, S, F
+    return {
+        "logits": logits[0].to(torch.float64),
+        "residual": residual,
+        "head": head,
+        "neuron": neuron,
+        "down": _down_columns(model),
+        "o_proj": _o_slices(model, n_heads, hd),
+    }
+
+
+def _down_columns(model) -> torch.Tensor:
+    cols = [layer.mlp.down_proj.weight.detach().to(torch.float64).T for layer in model.model.layers]
+    return torch.stack(cols, 0)  # L, F, D
+
+
+def _o_slices(model, n_heads: int, hd: int) -> torch.Tensor:
+    slices = []
+    for layer in model.model.layers:
+        w = layer.self_attn.o_proj.weight.detach().to(torch.float64)  # D, H*hd
+        slices.append(w.view(w.shape[0], n_heads, hd).permute(1, 0, 2))  # H, D, hd
+    return torch.stack(slices, 0)  # L, H, D, hd
+
+
+def count_ties(tensor: torch.Tensor, token_dim: int) -> dict[str, int]:
+    a = tensor.transpose(token_dim, -1)
+    # a: (..., T, rest) flattened as series along the last-but-one? 
+    # After moving token to dim 1 of a contiguous view of pairs:
+    left = tensor.narrow(token_dim, 0, tensor.shape[token_dim] - 1)
+    right = tensor.narrow(token_dim, 1, tensor.shape[token_dim] - 1)
+    eq = left == right
+    # series with at least one tie
+    reduce_dims = [d for d in range(eq.ndim) if d != token_dim]
+    # eq has token_dim shortened. Count per series by flattening non-token axes.
+    series = eq.transpose(token_dim, 0).reshape(eq.shape[token_dim], -1)
+    with_tie = int((series.any(dim=0)).sum().item())
+    return {
+        "pairs": int(eq.numel()),
+        "ties": int(eq.sum().item()),
+        "series": int(series.shape[1]),
+        "series_with_tie": with_tie,
+    }
+
+
+def head_contrib_norm(head: torch.Tensor, o_slices: torch.Tensor) -> torch.Tensor:
+    # head (L,H,S,Dv), o (L,H,D,Dv) -> (L,H,S)
+    contrib = torch.einsum("lhsv,lhdv->lhsd", head, o_slices)
+    return contrib.norm(dim=-1)
+
+
+def neuron_contrib_norm(neuron: torch.Tensor, down: torch.Tensor) -> torch.Tensor:
+    # neuron (L,S,F), down (L,F,D) -> (L,S,F)
+    col = down.norm(dim=-1)  # L, F
+    return neuron.abs() * col[:, None, :]
+
+
+def consecutive_inner(residual: torch.Tensor) -> torch.Tensor:
+    # (L, S, D) -> (L, S-1)
+    return (residual[:, :-1, :] * residual[:, 1:, :]).sum(-1)
+
+
+def max_abs_diff(a: torch.Tensor, b: torch.Tensor) -> float:
+    return float((a - b).abs().max().item())
+
+
+def series_from(kind: str, cap: dict) -> torch.Tensor:
+    if kind == "residual raw":
+        x = cap["residual"]  # L,S,D
+        return x.permute(0, 2, 1).reshape(-1, x.shape[1])
+    if kind == "residual norm":
+        return cap["residual"].norm(dim=-1)  # L,S
+    if kind == "residual inner":
+        return consecutive_inner(cap["residual"])
+    if kind == "head value raw":
+        h = cap["head"]  # L,H,S,Dv
+        return h.permute(0, 1, 3, 2).reshape(-1, h.shape[2])
+    if kind == "head contrib norm":
+        n = head_contrib_norm(cap["head"], cap["o_proj"])  # L,H,S
+        return n.reshape(-1, n.shape[-1])
+    if kind == "neuron hidden":
+        z = cap["neuron"]  # L,S,F
+        return z.permute(0, 2, 1).reshape(-1, z.shape[1])
+    if kind == "neuron contrib norm":
+        n = neuron_contrib_norm(cap["neuron"], cap["down"])  # L,S,F
+        return n.permute(0, 2, 1).reshape(-1, n.shape[1])
+    raise KeyError(kind)
+
+
+CHANNELS = (
+    "residual raw",
+    "residual norm",
+    "residual inner",
+    "head value raw",
+    "head contrib norm",
+    "neuron hidden",
+    "neuron contrib norm",
+)
+
+
+def quantize(series: torch.Tensor, step: float) -> torch.Tensor:
+    return torch.round(series / step)
+
+
+def evidence_diff(a: dict, b: dict) -> dict[str, float]:
+    return {
+        "classical": float((a["classical"] - b["classical"]).abs().max()),
+        "sigma": float((a["sigma"] - b["sigma"]).abs().max()),
+        "confirmed": int((a["confirmed"] != b["confirmed"]).sum()),
+        "talent": int((a["talent"] != b["talent"]).sum()),
+    }
+
+
+def multiset_diff(a: dict, b: dict) -> dict[str, float]:
+    import numpy as np
+
+    def pack(ev):
+        classical = ev["classical"].numpy()
+        sigma = ev["sigma"].numpy()
+        confirmed = ev["confirmed"].numpy()
+        talent = ev["talent"].numpy()
+        # lexsort: last key is the primary key.
+        order = np.lexsort((talent, confirmed, sigma, classical))
+        return classical[order], sigma[order], confirmed[order], talent[order]
+
+    ca, sa, cfa, ta = pack(a)
+    cb, sb, cfb, tb = pack(b)
+    return {
+        "classical": float(np.max(np.abs(ca - cb))),
+        "sigma": float(np.max(np.abs(sa - sb))),
+        "confirmed": int(np.sum(cfa != cfb)),
+        "talent": int(np.sum(ta != tb)),
+    }
+
+
+def torus(hd: int, gen: torch.Generator) -> torch.Tensor:
+    half = hd // 2
+    rho = 1.5 + 1.0 * torch.rand(half, generator=gen, dtype=torch.float64)
+    flip = torch.randint(0, 2, (half,), generator=gen)
+    rho = torch.where(flip.bool(), rho, 1.0 / rho)
+    theta = 0.8 + 1.8 * torch.rand(half, generator=gen, dtype=torch.float64)
+    A = torch.eye(hd, dtype=torch.float64)
+    c, s = torch.cos(theta), torch.sin(theta)
+    idx = torch.arange(half)
+    A[idx, idx] = rho * c
+    A[idx, idx + half] = -rho * s
+    A[idx + half, idx] = rho * s
+    A[idx + half, idx + half] = rho * c
+    return A
+
+
+def check_torus_commutes(hd: int, gen: torch.Generator) -> float:
+    A = torus(hd, gen)
+    phi = torch.rand(hd // 2, dtype=torch.float64)
+    # Build one RoPE block-diagonal on the same planes and compare A R vs R A.
+    R = torch.eye(hd, dtype=torch.float64)
+    half = hd // 2
+    c, s = torch.cos(phi), torch.sin(phi)
+    idx = torch.arange(half)
+    R[idx, idx] = c
+    R[idx, idx + half] = -s
+    R[idx + half, idx] = s
+    R[idx + half, idx + half] = c
+    return float((A @ R - R @ A).abs().max())
+
+
+def random_rotation(d: int, gen: torch.Generator) -> torch.Tensor:
+    a = torch.randn(d, d, generator=gen, dtype=torch.float64)
+    q, _ = torch.linalg.qr(a)
+    if torch.det(q) < 0:
+        q[:, 0] *= -1
+    return q
+
+
+def random_gl(n: int, gen: torch.Generator) -> torch.Tensor:
+    eye = torch.eye(n, dtype=torch.float64)
+    noise = 0.35 * torch.randn(n, n, generator=gen, dtype=torch.float64)
+    B = eye * 1.5 + noise
+    if abs(float(torch.det(B))) < 1e-2:
+        B = B + eye
+    return B
+
+
+def _rows(w: torch.Tensor, start: int, width: int) -> torch.Tensor:
+    return w[start : start + width]
+
+
+def apply_factor(model, factor: str, gen: torch.Generator) -> torch.Tensor | None:
+    cfg = model.config
+    d = cfg.hidden_size
+    hd = getattr(cfg, "head_dim", None) or d // cfg.num_attention_heads
+    n_heads = cfg.num_attention_heads
+    n_kv = cfg.num_key_value_heads
+    hpg = n_heads // n_kv
+    ff = cfg.intermediate_size
+    dtype = model.lm_head.weight.dtype
+    R = None
+    do_r = factor in ("R", "all")
+    do_a = factor in ("A", "all")
+    do_b = factor in ("B", "all")
+    do_l = factor in ("lambda", "all")
+    do_hp = factor in ("head_pi", "all")
+    do_np = factor in ("neuron_pi", "all")
+    if do_r:
+        R = random_rotation(d, gen)
+        Rt = R.T.to(dtype)
+        Rm = R.to(dtype)
+
+        def row_rotate(param):
+            param.data.copy_(param.data @ Rt)
+
+        def col_rotate(param):
+            param.data.copy_(Rm @ param.data)
+
+        row_rotate(model.model.embed_tokens.weight)
+        row_rotate(model.lm_head.weight)
+        for layer in model.model.layers:
+            row_rotate(layer.self_attn.q_proj.weight)
+            row_rotate(layer.self_attn.k_proj.weight)
+            row_rotate(layer.self_attn.v_proj.weight)
+            col_rotate(layer.self_attn.o_proj.weight)
+            row_rotate(layer.mlp.gate_proj.weight)
+            row_rotate(layer.mlp.up_proj.weight)
+            col_rotate(layer.mlp.down_proj.weight)
+    if do_a or do_b:
+        for layer in model.model.layers:
+            q = layer.self_attn.q_proj.weight
+            k = layer.self_attn.k_proj.weight
+            v = layer.self_attn.v_proj.weight
+            o = layer.self_attn.o_proj.weight
+            for g in range(n_kv):
+                heads = range(g * hpg, (g + 1) * hpg)
+                if do_a:
+                    A = torus(hd, gen).to(dtype)
+                    AinvT = torch.linalg.inv(A.double()).T.to(dtype)
+                    for h in heads:
+                        sl = slice(h * hd, (h + 1) * hd)
+                        q.data[sl] = A @ q.data[sl]
+                    slk = slice(g * hd, (g + 1) * hd)
+                    k.data[slk] = AinvT @ k.data[slk]
+                if do_b:
+                    B = random_gl(hd, gen).to(dtype)
+                    Binv = torch.linalg.inv(B.double()).to(dtype)
+                    slv = slice(g * hd, (g + 1) * hd)
+                    v.data[slv] = B @ v.data[slv]
+                    for h in heads:
+                        sl = slice(h * hd, (h + 1) * hd)
+                        o.data[:, sl] = o.data[:, sl] @ Binv
+    if do_l:
+        for layer in model.model.layers:
+            lam = torch.empty(ff, dtype=dtype)
+            lam[0::2] = 1.7
+            lam[1::2] = 1.0 / 1.7
+            layer.mlp.up_proj.weight.data.mul_(lam.unsqueeze(1))
+            layer.mlp.down_proj.weight.data.div_(lam.unsqueeze(0))
+    if do_hp:
+        for layer in model.model.layers:
+            q = layer.self_attn.q_proj.weight.data
+            o = layer.self_attn.o_proj.weight.data
+            for g in range(n_kv):
+                heads = list(range(g * hpg, (g + 1) * hpg))
+                rev = list(reversed(heads))
+                q_blocks = [q[h * hd : (h + 1) * hd].clone() for h in heads]
+                o_blocks = [o[:, h * hd : (h + 1) * hd].clone() for h in heads]
+                for src, dst in zip(heads, rev):
+                    i = heads.index(src)
+                    q[dst * hd : (dst + 1) * hd] = q_blocks[i]
+                    o[:, dst * hd : (dst + 1) * hd] = o_blocks[i]
+    if do_np:
+        for layer in model.model.layers:
+            gate = layer.mlp.gate_proj.weight.data
+            up = layer.mlp.up_proj.weight.data
+            down = layer.mlp.down_proj.weight.data
+            perm = torch.roll(torch.arange(ff), 1)
+            gate.copy_(gate[perm])
+            up.copy_(up[perm])
+            down.copy_(down[:, perm])
+    return R
+
+
+def cross_group_swap(model) -> None:
+    cfg = model.config
+    hd = getattr(cfg, "head_dim", None) or cfg.hidden_size // cfg.num_attention_heads
+    hpg = cfg.num_attention_heads // cfg.num_key_value_heads
+    h0, h1 = 0, hpg
+    for layer in model.model.layers:
+        q = layer.self_attn.q_proj.weight.data
+        o = layer.self_attn.o_proj.weight.data
+        q0 = q[h0 * hd : (h0 + 1) * hd].clone()
+        q1 = q[h1 * hd : (h1 + 1) * hd].clone()
+        q[h0 * hd : (h0 + 1) * hd] = q1
+        q[h1 * hd : (h1 + 1) * hd] = q0
+        o0 = o[:, h0 * hd : (h0 + 1) * hd].clone()
+        o1 = o[:, h1 * hd : (h1 + 1) * hd].clone()
+        o[:, h0 * hd : (h0 + 1) * hd] = o1
+        o[:, h1 * hd : (h1 + 1) * hd] = o0
+
+
+def fmt(x: float) -> str:
+    if x == 0:
+        return "0"
+    if x < 0.01:
+        return f"{x:.2e}"
+    return f"{x:.3f}"
+
+
+def evidence_same(diff: dict) -> bool:
+    return (
+        diff["classical"] < 1e-5
+        and diff["sigma"] < 1e-5
+        and diff["confirmed"] == 0
+        and diff["talent"] == 0
+    )
+
+
+def series_moved(series_diff: float, scale: float) -> bool:
+    # Depth-30 float64 matmuls leave dust well below 1e-5 of the channel's magnitude.
+    # A real gauge motion (a rotation, a GL map, a scale, a permutation) is far larger.
+    return series_diff > 1e-5 * max(scale, 1.0)
+
+
+def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_table: bool):
+    model, _tok = load_model(dtype)
+    tied = untie_lm_head(model)
+    base_logits = logits_of(model, ids)
+    absorb_gains(model)
+    absorbed = logits_of(model, ids)
+    absorb_err = max_abs_diff(base_logits.to(torch.float64), absorbed.to(torch.float64))
+    baseline = capture(model, ids) if full_table else {"logits": absorbed[0].to(torch.float64)}
+    if not full_table:
+        baseline = capture(model, ids)
+    logit_err = {}
+    tables = {}
+    for factor in FACTORS:
+        trial = _clone(model)
+        apply_factor(trial, factor, gen)
+        cap = capture(trial, ids)
+        logit_err[factor] = max_abs_diff(baseline["logits"], cap["logits"])
+        del trial
+        if full_table:
+            tables[factor] = cap
+    swap = _clone(model)
+    cross_group_swap(swap)
+    swap_logits = logits_of(swap, ids)[0].to(torch.float64)
+    cross_err = max_abs_diff(baseline["logits"], swap_logits)
+    del model, swap
+    return {
+        "tied_before_clone": tied,
+        "absorb_logit_max": absorb_err,
+        "logit_err": logit_err,
+        "cross_group_logit_max": cross_err,
+        "baseline": baseline if full_table else None,
+        "tables": tables if full_table else None,
+    }
+
+
+def _clone(model):
+    import copy
+
+    cloned = copy.deepcopy(model)
+    cloned.eval()
+    return cloned
+
+
+def degeneracy(cap: dict) -> dict:
+    """Exact (unquantized) evidence on every series. classical==1 and sigma==0 when there are no ties."""
+    out = {}
+    for kind in ("residual raw", "head value raw", "neuron hidden"):
+        series = series_from(kind, cap).contiguous()
+        # Subsample if enormous, but these sizes are small.
+        ev = evidence_batch(series)
+        n = series.shape[0]
+        degenerate = int(((ev["classical"] == 1) & (ev["sigma"] == 0) & (ev["confirmed"] == 0)).sum())
+        out[kind] = {
+            "series": n,
+            "degenerate": degenerate,
+            "max_classical_gap": float((1 - ev["classical"]).abs().max()),
+            "max_abs_sigma": float(ev["sigma"].abs().max()),
+            "confirmed": int(ev["confirmed"].sum()),
+        }
+    return out
+
+
+def build_verdict(baseline: dict, tables: dict) -> dict:
+    steps = {}
+    base_series = {}
+    base_ev = {}
+    for kind in CHANNELS:
+        s = series_from(kind, baseline)
+        base_series[kind] = s
+        step = float(s.abs().max().item()) / 3.5
+        steps[kind] = step
+        base_ev[kind] = evidence_batch(quantize(s, step))
+    rows = {}
+    for kind in CHANNELS:
+        rows[kind] = {}
+        for factor, cap in tables.items():
+            s = series_from(kind, cap)
+            diff = max_abs_diff(base_series[kind], s)
+            ev = evidence_batch(quantize(s, steps[kind]))
+            indexed = evidence_diff(base_ev[kind], ev)
+            multi = multiset_diff(base_ev[kind], ev)
+            scale = float(base_series[kind].abs().max().item())
+            moved = series_moved(diff, scale)
+            if not moved:
+                label = "inv"
+            elif evidence_same(indexed):
+                label = "scale-blind"
+            elif evidence_same(multi):
+                label = "perm"
+            else:
+                label = "break"
+            rows[kind][factor] = {
+                "series": diff,
+                "scale": scale,
+                "indexed": indexed,
+                "multiset": multi,
+                "verdict": label,
+            }
+    return {"steps": steps, "rows": rows}
+
+
+def tie_report(model, ids) -> dict:
+    cap = capture(model, ids)
+    return {
+        "residual": count_ties(cap["residual"], 1),
+        "head": count_ties(cap["head"], 2),
+        "neuron": count_ties(cap["neuron"], 1),
+        "degeneracy": degeneracy(cap),
+        "seq": int(cap["residual"].shape[1]),
+        "layers": int(cap["residual"].shape[0]),
+        "d_model": int(cap["residual"].shape[2]),
+        "heads": int(cap["head"].shape[1]),
+        "d_v": int(cap["head"].shape[3]),
+        "d_ff": int(cap["neuron"].shape[2]),
+    }
+
+
+def main() -> None:
+    torch.set_num_threads(4)
+    compile_evidence()
+    check_evidence_cli()
+    patch_softmax_dtype()
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    ids = prompt_ids(tok)
+    print(f"model {MODEL_ID}  tokens {ids.shape[1]}  seed {SEED}", flush=True)
+
+    fp32, _ = load_model(torch.float32)
+    print("config", {k: getattr(fp32.config, k) for k in (
+        "hidden_size", "intermediate_size", "num_hidden_layers",
+        "num_attention_heads", "num_key_value_heads", "rms_norm_eps", "vocab_size",
+    )}, flush=True)
+    gen = torch.Generator().manual_seed(SEED)
+    hd = getattr(fp32.config, "head_dim", None) or fp32.config.hidden_size // fp32.config.num_attention_heads
+    commute = check_torus_commutes(hd, gen)
+    print(f"torus commutes with rotate_half planes: max |AR-RA| = {commute:.3e}", flush=True)
+    if commute > 1e-10:
+        raise RuntimeError("rotary torus does not commute with the RoPE planes")
+
+    print("counting ties on the unmodified checkpoint", flush=True)
+    ties32 = tie_report(fp32, ids)
+    del fp32
+    bf = load_model(torch.bfloat16)[0]
+    ties_bf = tie_report(bf, ids)
+    del bf
+
+    print("float32 gauge", flush=True)
+    gen32 = torch.Generator().manual_seed(SEED)
+    fp32_gauge = run_dtype(torch.float32, ids, gen32, full_table=False)
+    print("float64 gauge and verdict", flush=True)
+    gen64 = torch.Generator().manual_seed(SEED)
+    fp64_gauge = run_dtype(torch.float64, ids, gen64, full_table=True)
+    verdict_table = build_verdict(fp64_gauge["baseline"], fp64_gauge["tables"])
+
+    def dump_ties(name, t):
+        print(f"\n{name} seq={t['seq']} layers={t['layers']} d={t['d_model']} heads={t['heads']} dv={t['d_v']} ff={t['d_ff']}")
+        for ch in ("residual", "head", "neuron"):
+            c = t[ch]
+            print(f"  {ch}: ties {c['ties']} / {c['pairs']} pairs, series with a tie {c['series_with_tie']} / {c['series']}")
+        for kind, d in t["degeneracy"].items():
+            print(f"  exact evidence {kind}: degenerate {d['degenerate']} / {d['series']}  max |sigma| {d['max_abs_sigma']:.3e} confirmed {d['confirmed']}")
+
+    dump_ties("float32", ties32)
+    dump_ties("bfloat16", ties_bf)
+    print("\nlogit max |delta|")
+    print(f"  absorb fp32 {fp32_gauge['absorb_logit_max']:.3e}  fp64 {fp64_gauge['absorb_logit_max']:.3e}")
+    print(f"  tied lm_head cloned: fp32 {fp32_gauge['tied_before_clone']} fp64 {fp64_gauge['tied_before_clone']}")
+    for factor in FACTORS:
+        print(f"  {factor:10} fp32 {fp32_gauge['logit_err'][factor]:.3e}  fp64 {fp64_gauge['logit_err'][factor]:.3e}")
+    print(f"  cross-group head swap (not in G) fp32 {fp32_gauge['cross_group_logit_max']:.6f}  fp64 {fp64_gauge['cross_group_logit_max']:.6f}")
+
+    print("\nfloat64 indexed activation max |delta|")
+    header = "| channel | " + " | ".join(FACTORS) + " |"
+    print(header)
+    for kind in CHANNELS:
+        cells = [fmt(verdict_table["rows"][kind][f]["series"]) for f in FACTORS]
+        print("| " + kind + " | " + " | ".join(cells) + " |")
+    print("\nfloat64 quantized-evidence verdict")
+    print(header)
+    for kind in CHANNELS:
+        cells = [verdict_table["rows"][kind][f]["verdict"] for f in FACTORS]
+        print("| " + kind + " | " + " | ".join(cells) + " |")
+
+    out = {
+        "model": MODEL_ID,
+        "tokens": int(ids.shape[1]),
+        "seed": SEED,
+        "torus_commute": commute,
+        "float32_ties": ties32,
+        "bfloat16_ties": ties_bf,
+        "fp32_logits": {
+            "absorb": fp32_gauge["absorb_logit_max"],
+            "factors": fp32_gauge["logit_err"],
+            "cross_group": fp32_gauge["cross_group_logit_max"],
+            "tied_cloned": fp32_gauge["tied_before_clone"],
+        },
+        "fp64_logits": {
+            "absorb": fp64_gauge["absorb_logit_max"],
+            "factors": fp64_gauge["logit_err"],
+            "cross_group": fp64_gauge["cross_group_logit_max"],
+            "tied_cloned": fp64_gauge["tied_before_clone"],
+        },
+        "steps": verdict_table["steps"],
+        "verdict": {
+            kind: {f: verdict_table["rows"][kind][f] for f in FACTORS} for kind in CHANNELS
+        },
+    }
+    dest = ROOT / "python" / "results" / "smollm2-135m.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    def conv(o):
+        if isinstance(o, dict):
+            return {k: conv(v) for k, v in o.items()}
+        if isinstance(o, float):
+            return o
+        if isinstance(o, (int, str, bool)) or o is None:
+            return o
+        return o
+
+    dest.write_text(json.dumps(conv(out), indent=2) + "\n")
+    print(f"\nwrote {dest}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
