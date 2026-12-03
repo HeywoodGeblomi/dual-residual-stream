@@ -2,7 +2,7 @@
 
 The Secondary Parity dual-evidence primitive, run on transformer residual-stream channels, with a gauge check from [arXiv:2612.02679](https://arxiv.org/abs/2612.02679) (*Identifiability of LLaMA-style decoders*).
 
-The primitive is unchanged. It still answers, for one ordered 1-D array: do classical disorder and even-indexed event parity (σ_Δ) jointly confirm, and if so which talent (T1, T2, T3) is suggested. This repository chooses how that 1-D array is cut out of a residual stream, a head output, or an MLP neuron, and checks which of those cuts survive the decoder's gauge group.
+The primitive is unchanged. It still answers, for one ordered 1-D array: do classical disorder and even-indexed event parity (σ_Δ) jointly confirm, and if so which talent (T1, T2, T3) is suggested. This repository chooses how that 1-D array is cut out of a residual stream, a head output, or an MLP neuron, and checks which of those cuts survive the decoder's gauge group. The geometric reading is [docs/geometric-audit.md](docs/geometric-audit.md).
 
 ## Source
 
@@ -19,6 +19,7 @@ The measurement headers and the upstream verification suite under `legacy/` are 
 ## Layout
 
 ```
+docs/geometric-audit.md            which readings are constant on the gauge orbit
 legacy/dual_residual.hpp            1-D primitive (classical, σ_Δ, confirmed, T1/T2/T3)
 legacy/dual_residual_prod.hpp       null and size guards, then the primitive
 legacy/dual_residual_relational.hpp names only: from/with/to/in
@@ -58,6 +59,7 @@ Real residual coordinates almost never tie. The channel API therefore has two ca
 ## Corrections
 
 - [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md). Resolved. Negation is not a sign flip of σ_Δ, because events are changes of `polarity > 0` and ties stay on the non-above side. The port keeps the legacy function.
+- [Geometric audit](docs/geometric-audit.md). Which measurements are constant on the gauge orbit, and which are artifacts of the frame.
 
 ## Channels
 
