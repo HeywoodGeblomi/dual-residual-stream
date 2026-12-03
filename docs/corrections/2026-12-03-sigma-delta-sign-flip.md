@@ -1,6 +1,6 @@
 # sigma_delta sign-flip correction (December 3, 2026)
 
-**Status: resolved.** Decision (b): the legacy behavior is the definition. The port does not change it. The claim "negating the array flips the sign of σ_Δ" was a description error, not a bug in the primitive.
+**Status: resolved.** The gauge reading is in the [geometric audit](../geometric-audit.md) and summarized at the end of this note. Decision (b): the legacy behavior is the definition. The port does not change it. The claim "negating the array flips the sign of σ_Δ" was a description error, not a bug in the primitive.
 
 ## The claim
 
@@ -71,3 +71,13 @@ Under a negation that preserves ties (true for this integer series times `-2.5`)
 The behavior matches the locked definition. Changing `>` to a symmetric test would change the crossing set on this golden vector and would retune a frozen oracle. `legacy/` stays verbatim. The port still calls `dual_residual::evidence` with no second implementation and no flag.
 
 `tests/test_sigma_negation.cpp` pins the table, the 232 → 150 crossing counts, the tie's above-bit, and the strict-stream case. `tests/test_invariance.cpp` still pins the same witness inside the gauge run.
+
+## Gauge reading (from the geometric audit)
+
+The [geometric audit](../geometric-audit.md) (merged in PR #4, commit `6c75062`) puts this result in the frame of arXiv 2612.02679. Its §2 and §4 settle what the observed numbers mean.
+
+- **Not odd under negation.** On `biased_walk_t2(1024, 8)` times `-2.5`, σ_Δ goes from 0.1897 to 0, and `n_events` goes from 116 to 75. The 111 flat steps (polarity 0) stay on the "not above" side of `stream[t] > 0`, so the crossing set is not mirrored. This is the locked definition, not a bug.
+- **Negating one series is not a gauge element.** The gauge group acts on the whole residual stream as \(x_t \mapsto Rx_t\), with \(R \in O(d)\), and changes every weight that reads or writes the stream to match. Negating one scalar series is a strictly decreasing reparametrization of a single readout, so it is not in the group. The nearest group element is \(R=-I\), which negates every coordinate at once. It is in \(SO(d)\) for the even widths used here (8 and 576). It leaves norms and inner products unchanged and negates each raw coordinate series. So σ_Δ of a raw coordinate is gauge-dependent, as raw coordinates already are.
+- **When σ_Δ is gauge-invariant.** σ_Δ is a statistic of one scalar series. It is gauge-invariant only when that series is: token norms, consecutive inner products, or the norms of head and neuron writes, up to relabeling. In exact arithmetic this follows by construction. In floating point, small differences near ties or quantization bin edges can still move it, and the audit lists the grid as an open question.
+
+A write-up should say "σ_Δ is not odd under negation" and cite the table above, not describe a sign flip.
