@@ -114,6 +114,7 @@ struct AlignStats {
     double max_abs = 0.0;
     double min_edge = 1.0;
     double min_flip_edge = 1.0;
+    double max_flip_edge = 0.0;
 };
 
 // map[i] is the gauged series that the gauge law pairs with baseline series i.
@@ -132,6 +133,7 @@ static AlignStats compare_aligned(const std::vector<drs::Series>& base, const st
             if (bin_of(x, step, offset) != bin_of(y, step, offset)) {
                 ++st.flips;
                 st.min_flip_edge = std::min(st.min_flip_edge, edge);
+                st.max_flip_edge = std::max(st.max_flip_edge, edge);
             }
         }
     }
@@ -382,7 +384,16 @@ int main() {
         if (offset == 0.0) head_at_0 = st;
         std::printf("  offset %+.4f  flips %d  aligned max|dx| %.3e  nearest edge %.3e bins\n", offset, st.flips,
                     st.max_abs, st.min_edge);
-        expect(st.flips == 0, "full element does not flip head-write bins at this offset");
+        // Offset 0 parks max|x| on an edge, so last-place dust can flip that one sample.
+        // A shifted offset moves the edge, and the same dust does not flip anything.
+        if (offset == 0.0) {
+            expect(st.max_abs < 1e-12, "full element leaves aligned head-write norms at float dust");
+            if (st.flips > 0) {
+                expect(st.max_flip_edge < 1e-8, "offset 0 head-write flips sit on a bin edge");
+            }
+        } else {
+            expect(st.flips == 0, "shifting the offset clears head-write bin flips");
+        }
     }
     expect(head_at_0.max_abs < 1e-12, "full element leaves aligned head-write norms at float dust");
     double peak = 0.0;
