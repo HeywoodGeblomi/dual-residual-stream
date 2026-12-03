@@ -386,12 +386,34 @@ def check_torus_commutes(hd: int, gen: torch.Generator) -> float:
     return float((A @ R - R @ A).abs().max())
 
 
+def householder_reflection(v: torch.Tensor) -> torch.Tensor:
+    u = v.double()
+    u = u / u.norm()
+    d = u.numel()
+    return torch.eye(d, dtype=torch.float64) - 2.0 * torch.outer(u, u)
+
+
 def random_rotation(d: int, gen: torch.Generator) -> torch.Tensor:
     a = torch.randn(d, d, generator=gen, dtype=torch.float64)
     q, _ = torch.linalg.qr(a)
     if torch.det(q) < 0:
         q[:, 0] *= -1
     return q
+
+
+def frame_elements(d: int, gen: torch.Generator) -> dict[str, torch.Tensor]:
+    """-I, a rotation times one Householder (det -1), and that Householder alone.
+
+    det(-I) = (-1)^d. At even d, including 8 and 576, -I is in SO(d).
+    """
+    v = torch.arange(1, d + 1, dtype=torch.float64)
+    H = householder_reflection(v)
+    Q = random_rotation(d, gen)
+    return {
+        "minus_I": -torch.eye(d, dtype=torch.float64),
+        "det_minus": Q @ H,
+        "householder": H,
+    }
 
 
 def random_gl(n: int, gen: torch.Generator) -> torch.Tensor:
@@ -546,6 +568,71 @@ def series_moved(series_diff: float, scale: float) -> bool:
     return series_diff > 1e-5 * max(scale, 1.0)
 
 
+def _evidence_counts(before: dict, after: dict) -> dict:
+    sigma_changed = int((before["sigma"] - after["sigma"]).abs().gt(1e-5).sum())
+    confirmed_changed = int((before["confirmed"] != after["confirmed"]).sum())
+    classical_changed = int((before["classical"] - after["classical"]).abs().gt(1e-5).sum())
+    nonzero = before["sigma"].abs().gt(1e-5)
+    not_odd = int(((after["sigma"] + before["sigma"]).abs().gt(1e-4) & nonzero).sum())
+    odd = int(((after["sigma"] + before["sigma"]).abs().le(1e-4) & nonzero).sum())
+    return {
+        "series": int(before["sigma"].numel()),
+        "sigma_changed": sigma_changed,
+        "confirmed_changed": confirmed_changed,
+        "classical_changed": classical_changed,
+        "nonzero_sigma": int(nonzero.sum()),
+        "not_odd": not_odd,
+        "odd": odd,
+    }
+
+
+def orthogonal_frame_report(model, ids, baseline: dict, gen: torch.Generator) -> dict:
+    d = model.config.hidden_size
+    elements = frame_elements(d, gen)
+    raw0 = series_from("residual raw", baseline)
+    step = float(raw0.abs().max()) / 3.5
+    exact0 = evidence_batch(raw0)
+    quant0 = evidence_batch(torch.round(raw0 / step))
+    norm0 = series_from("residual norm", baseline)
+    inner0 = series_from("residual inner", baseline)
+    head0 = series_from("head contrib norm", baseline)
+    neuron0 = series_from("neuron contrib norm", baseline)
+    out = {"quantize_step": step, "det_minus_I": float(torch.linalg.slogdet(elements["minus_I"]).sign), "elements": {}}
+    for name, R in elements.items():
+        sign = float(torch.linalg.slogdet(R).sign)
+        trial = _clone(model)
+        apply_rotation(trial, R)
+        cap = capture(trial, ids)
+        del trial
+        raw1 = series_from("residual raw", cap)
+        quant1 = evidence_batch(torch.round(raw1 / step))
+        exact1 = evidence_batch(raw1)
+        head1 = series_from("head contrib norm", cap)
+        neuron1 = series_from("neuron contrib norm", cap)
+        head_abs = max_abs_diff(head0, head1)
+        neuron_abs = max_abs_diff(neuron0, neuron1)
+        entry = {
+            "det_sign": sign,
+            "logit": max_abs_diff(baseline["logits"], cap["logits"]),
+            "raw_coordinate": max_abs_diff(raw0, raw1),
+            "token_norm": max_abs_diff(norm0, series_from("residual norm", cap)),
+            "consecutive_inner": max_abs_diff(inner0, series_from("residual inner", cap)),
+            "head_write_abs": head_abs,
+            "head_write_rel": head_abs / max(float(head0.abs().max()), 1e-30),
+            "neuron_write_abs": neuron_abs,
+            "neuron_write_rel": neuron_abs / max(float(neuron0.abs().max()), 1e-30),
+            "exact": _evidence_counts(exact0, exact1),
+            "quantized": _evidence_counts(quant0, quant1),
+        }
+        if name == "minus_I":
+            neg = evidence_batch(torch.round((-raw0) / step))
+            match = (neg["sigma"] - quant1["sigma"]).abs().le(1e-5) & (neg["confirmed"] == quant1["confirmed"])
+            entry["matches_single_series_negation"] = int(match.sum())
+        out["elements"][name] = entry
+        del cap
+    return out
+
+
 def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_table: bool):
     model, _tok = load_model(dtype)
     tied = untie_lm_head(model)
@@ -574,6 +661,7 @@ def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_
     apply_rotation(ident, torch.eye(model.config.hidden_size, dtype=torch.float64))
     identity_err = max_abs_diff(baseline["logits"], logits_of(ident, ids)[0].to(torch.float64))
     del ident
+    frame = orthogonal_frame_report(model, ids, baseline, gen)
     swap = _clone(model)
     cross_group_swap(swap)
     swap_logits = logits_of(swap, ids)[0].to(torch.float64)
@@ -586,6 +674,7 @@ def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_
         "cross_group_logit_max": cross_err,
         "rotation_orth": orth,
         "identity_rotation_logit_max": identity_err,
+        "orthogonal_frame": frame,
         "baseline": baseline if full_table else None,
         "tables": tables if full_table else None,
     }
@@ -733,6 +822,28 @@ def main() -> None:
     print(f"  cross-group head swap (not in G) fp32 {fp32_gauge['cross_group_logit_max']:.6f}  fp64 {fp64_gauge['cross_group_logit_max']:.6f}")
     print(f"  max |R^T R - I| {fp64_gauge['rotation_orth']:.3e}")
     print(f"  R=I control fp32 {fp32_gauge['identity_rotation_logit_max']:.3e}  fp64 {fp64_gauge['identity_rotation_logit_max']:.3e}")
+    print("\nO(d) frame elements (logit / raw / norm / inner / head_write / neuron_write)")
+    for dtype_name, gauge in (("float32", fp32_gauge), ("float64", fp64_gauge)):
+        block = gauge["orthogonal_frame"]
+        print(f"  {dtype_name} det(-I) sign {block['det_minus_I']}")
+        for name, entry in block["elements"].items():
+            print(
+                f"    {name:12} det {entry['det_sign']:+.0f} logit {entry['logit']:.3e} "
+                f"raw {entry['raw_coordinate']:.3e} norm {entry['token_norm']:.3e} "
+                f"inner {entry['consecutive_inner']:.3e} "
+                f"head {entry['head_write_abs']:.3e} ({entry['head_write_rel']:.3e}) "
+                f"neuron {entry['neuron_write_abs']:.3e} ({entry['neuron_write_rel']:.3e}) "
+                f"exact dsigma {entry['exact']['sigma_changed']}/{entry['exact']['series']} "
+                f"dconf {entry['exact']['confirmed_changed']} "
+                f"quant dsigma {entry['quantized']['sigma_changed']} "
+                f"dconf {entry['quantized']['confirmed_changed']} "
+                f"nonzero {entry['quantized']['nonzero_sigma']} not_odd {entry['quantized']['not_odd']}"
+                + (
+                    f" match_negation {entry['matches_single_series_negation']}"
+                    if "matches_single_series_negation" in entry
+                    else ""
+                )
+            )
 
     print("\nfloat64 indexed activation max |delta|")
     header = "| channel | " + " | ".join(FACTORS) + " |"
@@ -777,6 +888,10 @@ def main() -> None:
                 "fp32_R": 0.0005025863647460938,
                 "fp32_all": 0.007211208343505859,
             },
+        },
+        "orthogonal_frame": {
+            "float32": fp32_gauge["orthogonal_frame"],
+            "float64": fp64_gauge["orthogonal_frame"],
         },
         "steps": verdict_table["steps"],
         "verdict": {
