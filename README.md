@@ -217,20 +217,20 @@ In float32 the degeneracy is what the network actually produces: the residual an
 
 ### Logits
 
-Max absolute logit change after absorbing the gains: float32 `5.60e-5`, float64 `0` (the tied head was cloned in both). Float64 arithmetic is the float32 checkpoint promoted to float64.
+Max absolute logit change after absorbing the gains: float32 `5.60e-5`, float64 `1.47e-13` (the tied head was cloned in both). Float64 arithmetic is the float32 checkpoint promoted to float64. When the residual is float64, RMSNorm's variance stays in float64. The library's float32 reduction is not rotation-equivariant; it produced the old rotation residual of `5.20e-5`.
 
 | factor | float32 | float64 |
 |---|---:|---:|
-| R | 5.03e-4 | 5.20e-5 |
-| A | 5.44e-5 | 0 |
-| B | 1.61e-3 | 5.87e-6 |
-| lambda | 1.34e-4 | 0 |
-| head_π | 5.34e-5 | 0 |
-| neuron_π | 4.96e-5 | 0 |
-| all | 7.21e-3 | 1.09e-4 |
+| R | 5.03e-4 | 1.52e-12 |
+| A | 5.44e-5 | 1.10e-13 |
+| B | 1.61e-3 | 3.69e-12 |
+| lambda | 1.34e-4 | 2.84e-13 |
+| head_π | 5.34e-5 | 9.59e-14 |
+| neuron_π | 4.96e-5 | 8.04e-14 |
+| all | 7.21e-3 | 1.28e-11 |
 | cross-group head swap, not in G | 32.496 | 32.496 |
 
-In-group factors stay under `1.1e-4` in float64 and under `7.3e-3` in float32. The out-of-group swap moves logits by 32.5 in both dtypes.
+In-group factors stay under `1.3e-11` in float64 and under `7.3e-3` in float32. `max |RᵀR − I|` for the float64 rotation is `1.33e-15`. Applying `R = I` through the same weight updates gives logit change `0`. The out-of-group swap moves logits by 32.5 in both dtypes.
 
 ### Float64 verdict
 
@@ -242,11 +242,11 @@ Quantized evidence, same grid rule as the toy sweep (`step = max|x| / 3.5` per c
 | residual norm | inv | inv | inv | inv | inv | inv | inv |
 | residual `<x_t, x_{t+1}>` | inv | inv | inv | inv | inv | inv | inv |
 | head value raw | inv | inv | break | inv | perm | inv | break |
-| head contrib norm | inv | inv | inv | inv | perm | inv | break |
+| head contrib norm | inv | inv | inv | inv | break | inv | break |
 | neuron hidden | inv | inv | inv | break | inv | perm | break |
 | neuron contrib norm | inv | inv | inv | inv | inv | perm | perm |
 
-The `all` cell of head contribution norms is the head permutation (indexed deviation 70.3, the same size as `head_π`) plus one quantization bin on the evidence multiset (classical differs by `0.0159`). `head_π` alone has a matching multiset.
+Head contribution norms under `head_π` and under `all` move by `70.3`, the size of the permutation, and the logits move by about `1e-13`. The quantized evidence multiset differs by one classical bin (`0.0159`). That is the grid, not a failed permutation.
 
 ## Assumptions
 

@@ -74,6 +74,27 @@ def check_evidence_cli() -> None:
         raise RuntimeError(f"evidence cli failed the monotone smoke test: {out}")
 
 
+def patch_rmsnorm_dtype() -> None:
+    """Keep RMSNorm in the activation dtype.
+
+    transformers computes the variance in float32 even when the residual is
+    float64. The sum of squares is then not rotation-equivariant: R changes
+    the coordinates, and the float32 rounding of ||Rx||^2 differs from ||x||^2.
+    Float32 and bfloat16 keep the library's float32 reduction.
+    """
+    import transformers.models.llama.modeling_llama as ml
+
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        input_dtype = hidden_states.dtype
+        compute = torch.float64 if input_dtype == torch.float64 else torch.float32
+        x = hidden_states.to(compute)
+        variance = x.pow(2).mean(-1, keepdim=True)
+        x = x * torch.rsqrt(variance + self.variance_epsilon)
+        return (self.weight.to(compute) * x).to(input_dtype)
+
+    ml.LlamaRMSNorm.forward = forward
+
+
 def patch_softmax_dtype() -> None:
     """Eager attention in transformers softmaxes in float32. Keep the query dtype."""
     import transformers.models.llama.modeling_llama as ml
@@ -386,6 +407,29 @@ def _rows(w: torch.Tensor, start: int, width: int) -> torch.Tensor:
     return w[start : start + width]
 
 
+def apply_rotation(model, R: torch.Tensor) -> None:
+    dtype = model.lm_head.weight.dtype
+    Rt = R.T.to(dtype)
+    Rm = R.to(dtype)
+
+    def row_rotate(param):
+        param.data.copy_(param.data @ Rt)
+
+    def col_rotate(param):
+        param.data.copy_(Rm @ param.data)
+
+    row_rotate(model.model.embed_tokens.weight)
+    row_rotate(model.lm_head.weight)
+    for layer in model.model.layers:
+        row_rotate(layer.self_attn.q_proj.weight)
+        row_rotate(layer.self_attn.k_proj.weight)
+        row_rotate(layer.self_attn.v_proj.weight)
+        col_rotate(layer.self_attn.o_proj.weight)
+        row_rotate(layer.mlp.gate_proj.weight)
+        row_rotate(layer.mlp.up_proj.weight)
+        col_rotate(layer.mlp.down_proj.weight)
+
+
 def apply_factor(model, factor: str, gen: torch.Generator) -> torch.Tensor | None:
     cfg = model.config
     d = cfg.hidden_size
@@ -404,25 +448,7 @@ def apply_factor(model, factor: str, gen: torch.Generator) -> torch.Tensor | Non
     do_np = factor in ("neuron_pi", "all")
     if do_r:
         R = random_rotation(d, gen)
-        Rt = R.T.to(dtype)
-        Rm = R.to(dtype)
-
-        def row_rotate(param):
-            param.data.copy_(param.data @ Rt)
-
-        def col_rotate(param):
-            param.data.copy_(Rm @ param.data)
-
-        row_rotate(model.model.embed_tokens.weight)
-        row_rotate(model.lm_head.weight)
-        for layer in model.model.layers:
-            row_rotate(layer.self_attn.q_proj.weight)
-            row_rotate(layer.self_attn.k_proj.weight)
-            row_rotate(layer.self_attn.v_proj.weight)
-            col_rotate(layer.self_attn.o_proj.weight)
-            row_rotate(layer.mlp.gate_proj.weight)
-            row_rotate(layer.mlp.up_proj.weight)
-            col_rotate(layer.mlp.down_proj.weight)
+        apply_rotation(model, R)
     if do_a or do_b:
         for layer in model.model.layers:
             q = layer.self_attn.q_proj.weight
@@ -532,14 +558,22 @@ def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_
         baseline = capture(model, ids)
     logit_err = {}
     tables = {}
+    orth = None
     for factor in FACTORS:
         trial = _clone(model)
-        apply_factor(trial, factor, gen)
+        R = apply_factor(trial, factor, gen)
+        if factor == "R" and R is not None:
+            eye = torch.eye(R.shape[0], dtype=torch.float64)
+            orth = float((R.double().T @ R.double() - eye).abs().max())
         cap = capture(trial, ids)
         logit_err[factor] = max_abs_diff(baseline["logits"], cap["logits"])
         del trial
         if full_table:
             tables[factor] = cap
+    ident = _clone(model)
+    apply_rotation(ident, torch.eye(model.config.hidden_size, dtype=torch.float64))
+    identity_err = max_abs_diff(baseline["logits"], logits_of(ident, ids)[0].to(torch.float64))
+    del ident
     swap = _clone(model)
     cross_group_swap(swap)
     swap_logits = logits_of(swap, ids)[0].to(torch.float64)
@@ -550,6 +584,8 @@ def run_dtype(dtype: torch.dtype, ids: torch.Tensor, gen: torch.Generator, full_
         "absorb_logit_max": absorb_err,
         "logit_err": logit_err,
         "cross_group_logit_max": cross_err,
+        "rotation_orth": orth,
+        "identity_rotation_logit_max": identity_err,
         "baseline": baseline if full_table else None,
         "tables": tables if full_table else None,
     }
@@ -667,6 +703,10 @@ def main() -> None:
     ties_bf = tie_report(bf, ids)
     del bf
 
+    # Ties above are the unmodified checkpoint. The gauge below keeps a
+    # float64 residual in float64 through RMSNorm; the library would downcast
+    # the variance to float32 and break rotation equivariance.
+    patch_rmsnorm_dtype()
     print("float32 gauge", flush=True)
     gen32 = torch.Generator().manual_seed(SEED)
     fp32_gauge = run_dtype(torch.float32, ids, gen32, full_table=False)
@@ -691,6 +731,8 @@ def main() -> None:
     for factor in FACTORS:
         print(f"  {factor:10} fp32 {fp32_gauge['logit_err'][factor]:.3e}  fp64 {fp64_gauge['logit_err'][factor]:.3e}")
     print(f"  cross-group head swap (not in G) fp32 {fp32_gauge['cross_group_logit_max']:.6f}  fp64 {fp64_gauge['cross_group_logit_max']:.6f}")
+    print(f"  max |R^T R - I| {fp64_gauge['rotation_orth']:.3e}")
+    print(f"  R=I control fp32 {fp32_gauge['identity_rotation_logit_max']:.3e}  fp64 {fp64_gauge['identity_rotation_logit_max']:.3e}")
 
     print("\nfloat64 indexed activation max |delta|")
     header = "| channel | " + " | ".join(FACTORS) + " |"
@@ -722,6 +764,19 @@ def main() -> None:
             "factors": fp64_gauge["logit_err"],
             "cross_group": fp64_gauge["cross_group_logit_max"],
             "tied_cloned": fp64_gauge["tied_before_clone"],
+        },
+        "rotation_diagnosis": {
+            "cause": "LlamaRMSNorm reduced the variance in float32, which is not rotation-equivariant",
+            "max_abs_RtR_minus_I": fp64_gauge["rotation_orth"],
+            "identity_rotation_fp64": fp64_gauge["identity_rotation_logit_max"],
+            "identity_rotation_fp32": fp32_gauge["identity_rotation_logit_max"],
+            "before_rmsnorm_patch": {
+                "fp64_R": 5.197669440271113e-05,
+                "fp64_B": 5.868618192295116e-06,
+                "fp64_all": 0.0001084516168061711,
+                "fp32_R": 0.0005025863647460938,
+                "fp32_all": 0.007211208343505859,
+            },
         },
         "steps": verdict_table["steps"],
         "verdict": {
