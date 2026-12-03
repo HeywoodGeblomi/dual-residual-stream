@@ -142,6 +142,196 @@
       "fp32_all": 0.007211208343505859
     }
   },
+  "orthogonal_frame": {
+    "float32": {
+      "quantize_step": 5508.390066964285,
+      "det_minus_I": 1.0,
+      "elements": {
+        "minus_I": {
+          "det_sign": 1.0,
+          "logit": 0.0,
+          "raw_coordinate": 38558.73046875,
+          "token_norm": 0.0,
+          "consecutive_inner": 0.0,
+          "head_write_abs": 0.0,
+          "head_write_rel": 0.0,
+          "neuron_write_abs": 0.0,
+          "neuron_write_rel": 0.0,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "matches_single_series_negation": 17280
+        },
+        "det_minus": {
+          "det_sign": -1.0,
+          "logit": 0.0007429122924804688,
+          "raw_coordinate": 20085.86553955078,
+          "token_norm": 0.01774579507218732,
+          "consecutive_inner": 2.2463281489908695,
+          "head_write_abs": 0.000393150168719103,
+          "head_write_rel": 3.6067465169696828e-06,
+          "neuron_write_abs": 0.00978289709200908,
+          "neuron_write_rel": 6.363109240193068e-07,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 18,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          }
+        },
+        "householder": {
+          "det_sign": -1.0,
+          "logit": 0.0007233619689941406,
+          "raw_coordinate": 183.40711402893066,
+          "token_norm": 0.04442740737522399,
+          "consecutive_inner": 7.257990670390427,
+          "head_write_abs": 0.0005378871133885355,
+          "head_write_rel": 4.9345584132842625e-06,
+          "neuron_write_abs": 0.023143783311866173,
+          "neuron_write_rel": 1.505345707510843e-06,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          }
+        }
+      }
+    },
+    "float64": {
+      "quantize_step": 5508.39319562042,
+      "det_minus_I": 1.0,
+      "elements": {
+        "minus_I": {
+          "det_sign": 1.0,
+          "logit": 0.0,
+          "raw_coordinate": 38558.75236934294,
+          "token_norm": 0.0,
+          "consecutive_inner": 0.0,
+          "head_write_abs": 0.0,
+          "head_write_rel": 0.0,
+          "neuron_write_abs": 0.0,
+          "neuron_write_rel": 0.0,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "matches_single_series_negation": 17280
+        },
+        "det_minus": {
+          "det_sign": -1.0,
+          "logit": 1.837641150359559e-12,
+          "raw_coordinate": 20085.876961704085,
+          "token_norm": 3.637978807091713e-11,
+          "consecutive_inner": 1.210719347000122e-08,
+          "head_write_abs": 1.4992451724538114e-12,
+          "head_write_rel": 1.375402190420947e-14,
+          "neuron_write_abs": 2.9103830456733704e-11,
+          "neuron_write_rel": 1.893007624215204e-15,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 18,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          }
+        },
+        "householder": {
+          "det_sign": -1.0,
+          "logit": 8.677503160470224e-13,
+          "raw_coordinate": 183.40693920367906,
+          "token_norm": 4.729372449219227e-11,
+          "consecutive_inner": 7.916241884231567e-09,
+          "head_write_abs": 5.009326287108706e-13,
+          "head_write_rel": 4.595538124392264e-15,
+          "neuron_write_abs": 2.2069457372708712e-11,
+          "neuron_write_rel": 1.4354691603545957e-15,
+          "exact": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          },
+          "quantized": {
+            "series": 17280,
+            "sigma_changed": 0,
+            "confirmed_changed": 0,
+            "classical_changed": 0,
+            "nonzero_sigma": 0,
+            "not_odd": 0,
+            "odd": 0
+          }
+        }
+      }
+    }
+  },
   "steps": {
     "residual raw": 5508.39319562042,
     "residual norm": 5536.589858276481,

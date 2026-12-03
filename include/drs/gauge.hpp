@@ -13,13 +13,16 @@
 //      Permuting key-value groups (moving K and P with the heads) is also in (g3);
 //      swap_kv_groups implements that. Swapping heads across groups without their
 //      K and P is not in the group.
-// (g4) R in O(d) on the residual stream:
+// (g4) R in O(d) on the residual stream. random_rotation draws SO(d).
+//      random_reflection draws det -1 (a rotation times a Householder).
+//      minus_identity is -I: det(-I) = (-1)^d, so it is a rotation when d is even.
 //        E <- R E,  Q,K,O <- R Q, R K, R O,  P <- P R^T,
 //        g, ell, c <- R g, R ell, R c,  L <- L R^T.
 // (g5) and (g6) are not applied: outputs are logits (not probabilities) and eps > 0.
 
 #include "drs/decoder.hpp"
 
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -242,6 +245,77 @@ inline void swap_kv_groups(LayerWeights& Lw, const Config& c, int g0, int g1) {
                       Lw.O[static_cast<std::size_t>(h1 * ostride + k)]);
         }
     }
+}
+
+inline std::vector<double> minus_identity(int d) {
+    std::vector<double> R(static_cast<std::size_t>(d * d), 0.0);
+    for (int i = 0; i < d; ++i) R[static_cast<std::size_t>(i * d + i)] = -1.0;
+    return R;
+}
+
+// H = I - 2 uu^T with u = v / ||v||. det H = -1.
+inline std::vector<double> householder_reflection(const std::vector<double>& v) {
+    const int d = static_cast<int>(v.size());
+    double n2 = 0.0;
+    for (double x : v) n2 += x * x;
+    if (!(n2 > 0.0)) throw std::runtime_error("Householder vector is zero");
+    const double inv = 1.0 / std::sqrt(n2);
+    std::vector<double> u(static_cast<std::size_t>(d));
+    for (int i = 0; i < d; ++i) u[static_cast<std::size_t>(i)] = v[static_cast<std::size_t>(i)] * inv;
+    std::vector<double> H(static_cast<std::size_t>(d * d), 0.0);
+    for (int i = 0; i < d; ++i) {
+        for (int j = 0; j < d; ++j) {
+            double e = (i == j) ? 1.0 : 0.0;
+            H[static_cast<std::size_t>(i * d + j)] = e - 2.0 * u[static_cast<std::size_t>(i)] * u[static_cast<std::size_t>(j)];
+        }
+    }
+    return H;
+}
+
+// Gram-Schmidt QR, then a column flip if needed so det = +1.
+inline std::vector<double> random_rotation(std::mt19937_64& rng, int d) {
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> M(static_cast<std::size_t>(d * d));
+    for (double& x : M) x = nd(rng);
+    auto orthonormalize = [&]() {
+        for (int j = 0; j < d; ++j) {
+            for (int i = 0; i < j; ++i) {
+                double s = 0.0;
+                for (int r = 0; r < d; ++r) {
+                    s += M[static_cast<std::size_t>(r * d + j)] * M[static_cast<std::size_t>(r * d + i)];
+                }
+                for (int r = 0; r < d; ++r) {
+                    M[static_cast<std::size_t>(r * d + j)] -= s * M[static_cast<std::size_t>(r * d + i)];
+                }
+            }
+            double nrm = 0.0;
+            for (int r = 0; r < d; ++r) {
+                double x = M[static_cast<std::size_t>(r * d + j)];
+                nrm += x * x;
+            }
+            nrm = std::sqrt(nrm);
+            if (nrm < 1e-15) throw std::runtime_error("Gram-Schmidt failed");
+            for (int r = 0; r < d; ++r) M[static_cast<std::size_t>(r * d + j)] /= nrm;
+        }
+    };
+    orthonormalize();
+    orthonormalize();
+    if (determinant(M, d) < 0.0) {
+        for (int r = 0; r < d; ++r) M[static_cast<std::size_t>(r * d)] *= -1.0;
+    }
+    return M;
+}
+
+// det -1: a proper rotation times one Householder reflection.
+inline std::vector<double> random_reflection(std::mt19937_64& rng, int d) {
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::vector<double> v(static_cast<std::size_t>(d));
+    for (double& x : v) x = nd(rng);
+    const std::vector<double> H = householder_reflection(v);
+    const std::vector<double> Q = random_rotation(rng, d);
+    std::vector<double> R(static_cast<std::size_t>(d * d), 0.0);
+    matmul(Q.data(), H.data(), R.data(), d, d, d);
+    return R;
 }
 
 }  // namespace drs
