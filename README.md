@@ -30,6 +30,7 @@ include/drs/gauge.hpp               gauge action, arXiv:2612.02679 §3.4
 include/drs/channel.hpp             raw and frame-free series, then the primitive
 tests/test_legacy_repro.cpp         legacy path on the upstream vectors
 tests/test_invariance.cpp           gauge laws and the invariance tables
+tests/test_sigma_negation.cpp       negation of σ_Δ, pinned to the legacy definition
 python/checkpoint_gauge.py          optional real-checkpoint gauge (not in make test)
 tools/series_evidence.cpp           batches the legacy primitive for that script
 Makefile
@@ -50,13 +51,13 @@ Thresholds `0.04 / 0.005 / 0.1 / 0.2` are the upstream constants.
 Two facts about that definition matter for real channels.
 
 - A strictly varying series has no consecutive ties, so the polarity stream is in `{+1, -1}`. For that stream the even-indexed crossing values are constant, **σ_Δ is identically 0**, and classical is 1. The decision is "not confirmed" on every such series. Ties are what make σ_Δ nonzero. The upstream vectors are integers and have ties.
-- Multiplying a series by `λ > 0` does not change any comparison, so the whole `Evidence` value is unchanged. Negating a series is not known to flip the sign of σ_Δ. That claim is an open correction: [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md).
+- Multiplying a series by `λ > 0` does not change any comparison, so the whole `Evidence` value is unchanged. Negating the series negates each polarity sample, so classical is unchanged, but it does not in general negate σ_Δ. An event is a change of `polarity > 0`, and a tie fails that test on both sides. The resolved statement is [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md).
 
 Real residual coordinates almost never tie. The channel API therefore has two calls. `measure_channel` with the default step runs the primitive on the real series and, on this decoder, returns the degenerate evidence above. Passing a positive `quantize_step` first maps each series by `round(x / step)` and then calls the same primitive. That grid is only an adapter so the integer primitive can see real series. The legacy path does not quantize. The invariance sweep freezes the step from the baseline of each channel (`max |x| / 3.5`, nudged if a sample sits on a bin edge) and reuses it for every gauge element, so a scaling can cross bins.
 
 ## Corrections
 
-- [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md). Open. Do not treat "negating the array flips the sign of σ_Δ" as established.
+- [sigma_delta sign-flip correction (December 3, 2026)](docs/corrections/2026-12-03-sigma-delta-sign-flip.md). Resolved. Negation is not a sign flip of σ_Δ, because events are changes of `polarity > 0` and ties stay on the non-above side. The port keeps the legacy function.
 
 ## Channels
 
@@ -97,7 +98,7 @@ C++17. The only dependency is the standard library.
 make test
 ```
 
-That builds and runs the upstream suite, `test_legacy_repro`, and `test_invariance`. Each prints `ALL GREEN`.
+That builds and runs the upstream suite, `test_legacy_repro`, `test_sigma_negation`, and `test_invariance`. Each prints `ALL GREEN`.
 
 `test_legacy_repro` runs `dual_residual::evidence` on the upstream generators (`sorted`, `reverse`, `equal_heavy`, `noisy_ramp_confirmed`, `biased_walk_t2`, `moderate_local_disorder`, `all_ties`) and checks the goldens in `legacy/verify/expected_results.json`. The production and relational facades match the core on those vectors. The same arrays, placed in one residual coordinate, match again when read back through `drs::measure_channel`.
 

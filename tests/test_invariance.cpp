@@ -420,9 +420,9 @@ static void polarity_scale_probe() {
     expect(ep.classical == e0.classical && ep.sigma_delta == e0.sigma_delta, "positive scale leaves evidence");
     expect(ep.confirmed == e0.confirmed && ep.suggested == e0.suggested, "positive scale leaves the decision");
 
-    // Open correction, not a sign law. On this one legacy vector, * -2.5 flips
-    // every polarity sample and does not flip the sign of sigma_delta.
-    // See docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
+    // Witness for the resolved negation statement. The root-cause pin lives in
+    // tests/test_sigma_negation.cpp. See
+    // docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
     float pol[512], pol_neg[512];
     int tlen = dual_residual::detail::polarity_stream_strided(x.data(), x.size(), 1, pol, 512);
     int tlen_neg = dual_residual::detail::polarity_stream_strided(neg.data(), neg.size(), 1, pol_neg, 512);

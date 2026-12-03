@@ -12,7 +12,7 @@ LEGACY_TESTS := \
 	test_prod_facade \
 	test_relational_facade
 
-NEW_TESTS := test_legacy_repro test_invariance
+NEW_TESTS := test_legacy_repro test_invariance test_sigma_negation
 
 .PHONY: all test clean legacy new $(LEGACY_TESTS) $(NEW_TESTS)
 
@@ -58,6 +58,10 @@ test_legacy_repro: | $(BUILD)
 test_invariance: | $(BUILD)
 	$(CXX) $(CXXFLAGS) -Iinclude -Ilegacy -Ilegacy/tests tests/test_invariance.cpp -o $(BUILD)/test_invariance
 	./$(BUILD)/test_invariance
+
+test_sigma_negation: | $(BUILD)
+	$(CXX) $(CXXFLAGS) -Ilegacy -Ilegacy/tests tests/test_sigma_negation.cpp -o $(BUILD)/test_sigma_negation
+	./$(BUILD)/test_sigma_negation
 
 clean:
 	rm -rf $(BUILD)
