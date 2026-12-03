@@ -41,8 +41,12 @@
 // decision is then always "not confirmed". Ties are what make sigma_delta
 // nonzero; the original test vectors are integers and have ties.
 //
-// Do not assume that negating a series negates sigma_delta. That claim is an
-// open correction: docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
+// Negating a series negates each polarity sample and leaves classical unchanged.
+// It does not, in general, negate sigma_delta. An event is a change of
+// `polarity > 0` (legacy/dual_residual.hpp, detail::compute). A polarity 0
+// fails that test on both the series and its negation, so the crossing set
+// moves whenever a tie is present. The resolved statement is
+// docs/corrections/2026-12-03-sigma-delta-sign-flip.md.
 //
 // quantize_step > 0 maps each real series onto a fixed absolute grid,
 //   q_t = round(x_t / step),
