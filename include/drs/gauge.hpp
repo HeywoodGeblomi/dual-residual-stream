@@ -6,9 +6,11 @@
 //        Q_h <- Q_h A^T,  K_g <- K_g A^{-1}
 //        B in GL(d_v):  P_g <- B P_g,  O_h <- O_h B^{-1}
 // (g2) Per neuron, lambda != 0:  ell <- lambda ell,  c <- c / lambda.
-//      The gate g is not scaled. silu(z) - silu(-z) = z, so flipping the gate
-//      is not a symmetry. The paper allows every lambda in R^x; the invariance
-//      sweep uses lambda > 0, and a separate probe checks one negative lambda.
+//      The gate g is not scaled. ell is the linear branch; the gate is the
+//      SiLU argument. silu(z) - silu(-z) = z, so a negative scale on the gate
+//      is not a symmetry. The same scale on (ell, c) is, for every lambda in
+//      R^x. The invariance sweep still draws lambda > 0. The sign survey is
+//      tests/test_negative_scales.cpp.
 // (g3) Permutations of neurons in a block, and of heads inside a key-value group.
 //      Permuting key-value groups (moving K and P with the heads) is also in (g3);
 //      swap_kv_groups implements that. Swapping heads across groups without their
