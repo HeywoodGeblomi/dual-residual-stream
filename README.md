@@ -31,6 +31,8 @@ include/drs/channel.hpp             raw and frame-free series, then the primitiv
 tests/test_legacy_repro.cpp         legacy path on the upstream vectors
 tests/test_invariance.cpp           gauge laws and the invariance tables
 tests/test_sigma_negation.cpp       negation of σ_Δ, pinned to the legacy definition
+python/checkpoint_gauge.py          optional real-checkpoint gauge (not in make test)
+tools/series_evidence.cpp           batches the legacy primitive for that script
 Makefile
 ```
 
@@ -181,6 +183,68 @@ Two controls outside the table:
 
 - Negative `λ = -1.7` on one neuron leaves logits and the stream alone (error about `1e-16`) and scales that hidden by `-1.7`. The exact evidence stays degenerate. The residual write's norm is unchanged.
 - A key-value group swap leaves logits alone (error about `1e-16`) and permutes head outputs. A cross-group swap of `Q` and `O` only moves logits by `1.017`.
+
+## Checkpoint gauge
+
+`python/checkpoint_gauge.py` runs the same channels and the same gauge on [HuggingFaceTB/SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) (LlamaForCausalLM, Apache-2.0, 30 layers, d_model 576, 9 heads in 3 key-value groups, head dim 64, d_ff 1536). It is not part of `make test`.
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r python/requirements.txt
+python3 python/checkpoint_gauge.py
+```
+
+The script compiles `tools/series_evidence.cpp` against `legacy/dual_residual.hpp` and sends every series through that primitive. RMSNorm gains are absorbed into the maps that read them, and a tied `lm_head` is cloned before the final gain is absorbed. The rotary torus uses the planes this checkpoint's RoPE actually rotates, coordinate `i` with `i + head_dim/2`.
+
+Prompt length 64, seed 20261203. Numbers below are from that run (`python/results/smollm2-135m.json`).
+
+### Ties and the exact-series degeneracy
+
+Consecutive token pairs, unmodified checkpoint.
+
+| dtype | channel | ties / pairs | series with a tie | exact evidence degenerate |
+|---|---|---:|---:|---:|
+| float32 | residual | 0 / 1,088,640 | 0 / 17,280 | 17,280 / 17,280 |
+| float32 | head value | 4 / 1,088,640 | 4 / 17,280 | 17,276 / 17,280 (1 confirmed, max \|σ_Δ\| = 0.1) |
+| float32 | neuron hidden | 0 / 2,903,040 | 0 / 46,080 | 46,080 / 46,080 |
+| bfloat16 | residual | 1,549 / 1,088,640 | 1,447 / 17,280 | 15,833 / 17,280 (354 confirmed) |
+| bfloat16 | head value | 8,830 / 1,088,640 | 3,192 / 17,280 | 14,088 / 17,280 (723 confirmed) |
+| bfloat16 | neuron hidden | 2,584 / 2,903,040 | 2,481 / 46,080 | 43,599 / 46,080 (615 confirmed) |
+
+In float32 the degeneracy is what the network actually produces: the residual and the neurons have no exact ties, and the head values have four. It is not only a toy-model artifact. bfloat16 rounding creates ties, and then σ_Δ is no longer identically 0. Hundreds of bfloat16 series confirm.
+
+### Logits
+
+Max absolute logit change after absorbing the gains: float32 `5.60e-5`, float64 `0` (the tied head was cloned in both). Float64 arithmetic is the float32 checkpoint promoted to float64.
+
+| factor | float32 | float64 |
+|---|---:|---:|
+| R | 5.03e-4 | 5.20e-5 |
+| A | 5.44e-5 | 0 |
+| B | 1.61e-3 | 5.87e-6 |
+| lambda | 1.34e-4 | 0 |
+| head_π | 5.34e-5 | 0 |
+| neuron_π | 4.96e-5 | 0 |
+| all | 7.21e-3 | 1.09e-4 |
+| cross-group head swap, not in G | 32.496 | 32.496 |
+
+In-group factors stay under `1.1e-4` in float64 and under `7.3e-3` in float32. The out-of-group swap moves logits by 32.5 in both dtypes.
+
+### Float64 verdict
+
+Quantized evidence, same grid rule as the toy sweep (`step = max|x| / 3.5` per channel). A series counts as moved only when its max absolute change exceeds `1e-5` of the channel's magnitude; smaller residuals are the depth-30 matmul dust. `inv`: not moved. `perm`: moved, and the evidence multiset matches. `scale-blind`: moved, and the indexed evidence matches. `break`: the evidence multiset moves.
+
+| channel | R | A | B | lambda | head_π | neuron_π | all |
+|---|---|---|---|---|---|---|---|
+| residual raw | break | inv | inv | inv | inv | inv | break |
+| residual norm | inv | inv | inv | inv | inv | inv | inv |
+| residual `<x_t, x_{t+1}>` | inv | inv | inv | inv | inv | inv | inv |
+| head value raw | inv | inv | break | inv | perm | inv | break |
+| head contrib norm | inv | inv | inv | inv | perm | inv | break |
+| neuron hidden | inv | inv | inv | break | inv | perm | break |
+| neuron contrib norm | inv | inv | inv | inv | inv | perm | perm |
+
+The `all` cell of head contribution norms is the head permutation (indexed deviation 70.3, the same size as `head_π`) plus one quantization bin on the evidence multiset (classical differs by `0.0159`). `head_π` alone has a matching multiset.
 
 ## Assumptions
 

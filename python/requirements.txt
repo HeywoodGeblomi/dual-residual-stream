@@ -1,0 +1,6 @@
+# Optional. Not used by `make test`.
+# Install CPU torch first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+transformers>=5.0
+safetensors
+huggingface_hub
