@@ -1,6 +1,6 @@
 # Evidence statistics, invariant by construction
 
-Open item 6 of [the geometric audit](geometric-audit.md). The audit gives no acceptance condition. The condition used here is stated at the end. This note does not close the quantization-grid question (item 4) and does not treat the toy sweep or the SmolLM2 run as a proof.
+Open item 6 of [the geometric audit](geometric-audit.md). The audit gives no acceptance condition. The condition used here is stated at the end. This note does not retest the quantization grid. Item 4 is resolved separately. The toy sweep and the SmolLM2 run are not treated as a proof of this item.
 
 ## The question
 
@@ -38,13 +38,13 @@ These are the facts the polarity code actually proves. They apply to one series,
 - If \(\phi\) is strictly decreasing, every polarity sample negates, so classical, the mean of the absolute polarity, is unchanged. σ_Δ reads the crossing pattern of `polarity > 0`, not the absolute polarity. It need not be unchanged, and confirmed and talent can fall with it. Negating one series is not an element of \(\mathcal{G}\).
 - If \(n\le 1024\) and the series has no consecutive ties, the polarity stream lies in \(\{+1,-1\}\), classical is 1, the even-indexed crossing values are constant, and σ_Δ is 0. Confirmed is false and talent is `None`. Any two tie-free series agree, whether or not one is a gauge image of the other. That agreement is the degeneracy in audit §4. It is not an orbit constant of the channel.
 
-## Quantization, assumed from item 4
+## Quantization
 
 Let \(q_{\mathrm{step}}(s)_t=\mathrm{round}(s_t/\mathrm{step})\) for a fixed \(\mathrm{step}>0\). If \(s=s'\) and the step is the same number, then \(q(s)=q(s')\) and \(\mathrm{Ev}(q(s))=\mathrm{Ev}(q(s'))\) by the composition above.
 
-This note uses that implication only when the step is a function of data that are themselves exactly invariant. The function used in the test is the sweep's expression \(\mathrm{step}=\max|s|/3.5\) computed from the invariant series. Equal series give equal maxima, hence equal steps, with no extra fact about grids. The bin-edge nudge in the sweep is not used here.
+The test uses the sweep's expression \(\mathrm{step}=\max|s|/3.5\) computed from the invariant series. Equal series give equal maxima, hence equal steps. The bin-edge nudge in the sweep is not used here, and this suite does not vary the grid.
 
-Item 4 asks whether any particular grid is constant on \(\mathcal{G}\), including when the series are only approximately invariant and when the step is frozen from a baseline that the gauge has moved. That question is open. It is an assumption of any claim that a *quantized* statistic is gauge-invariant once the real series are allowed to differ by rounding. This note does not test it.
+Item 4 is resolved. The step is constant on a gauge element exactly when that element preserves \(\max|x|\). On the toy model, token norms, consecutive inner products, and both write norms keep the refit step to about `1e-15`. That fact does not promote the quantized statistic to an identity in floating point. `round` jumps at a half-integer. On SmolLM2 the largest head write sits on that edge (`109.00412860291881`, exactly `3.5` steps). After the gauge it is `1.42e-11` smaller, the bin flips from 4 to 3, and quantized classical, as a multiset, differs by one polarity. σ_Δ, confirmed, and talent match on that run. Offsets that move the sample off the edge give no flip. So a quantized statistic of an approximately invariant channel is still not invariant by construction.
 
 ## What does not follow in floating point
 
@@ -52,7 +52,7 @@ The real identities are not bitwise identities of IEEE evaluation.
 
 - A matrix with \(R^{\top}R=I\) only up to rounding does not preserve norms or inner products. Summation is not associative, and `sqrt`, `exp`, and `silu` are correctly rounded. `tests/test_construction_invariance.cpp` applies one Householder, built in float, to integer vectors and records that some norms differ as bit patterns. The construction's hypothesis, that the series is unchanged, is false for that matrix.
 - \(\mathrm{Ev}\) is discontinuous. It depends on the signs of consecutive differences. On the integer series \(3,7,7,8,1,2\), classical is \(0.8\), σ_Δ is \(1\), confirmed is true, and the talent is T2. Replacing the second \(7\) by the next representable value toward \(8\) makes classical \(1\), σ_Δ \(0\), confirmed false, and the talent `None`. One ulp is enough. A bound on \(\|s-s'\|_\infty\) does not imply a bound on the evidence fields.
-- Therefore the toy table and the SmolLM2 verdict, where norm and inner-product channels match to about `1e-15` (toy) or to `3.64e-11` and `9.31e-9` (SmolLM2, float64), remain empirical. Those tolerances are not this argument. The same holds for the quantized classical and σ_Δ reported there: when the real series are not bitwise identical, equality of the quantized statistic is not the composition above, and it still depends on item 4.
+- Therefore the toy table and the SmolLM2 verdict, where norm and inner-product channels match to about `1e-15` (toy) or to `3.64e-11` and `9.31e-9` (SmolLM2, float64), remain empirical. Those tolerances are not this argument. When the real series are not bitwise identical, equality of the quantized statistic is not the composition above. Item 4's boundary sample is the concrete case: the head-write channel is invariant at `5.70e-11`, and quantized classical still moves by one polarity.
 
 The exact fragment that floating point does represent is what the test checks. Monomial matrices with entries in \(\{-1,0,1\}\), the scales \(2\) and \(1/2\), and integer or dyadic channels make the products, the sums of those products, and the square roots of equal perfect integer sums bitwise identical. On that fragment the real identities and the composition are equalities of bit patterns, not tolerances.
 
@@ -64,7 +64,7 @@ The exact fragment that floating point does represent is what the test checks. M
 2. **Inner-product series, same witness.** Six-dimensional integer tokens whose consecutive dots are \(3,7,7,8,1,2\). The same two orthogonal elements leave that series and its evidence bitwise equal. The consecutive-inner-product channel, not only the norm channel, carries a nontrivial statistic.
 3. **Labels, \(\lambda\), \(B\), and \(A\), on a live block.** Integer weights, \(Q=K=I\), \(\lambda=2\) on one neuron, \(B=2I\), \(B\) the value-coordinate swap, \(A=2I\), an in-group head swap, and a neuron swap. Head-write and neuron-write norms, token norms, and consecutive inner products match bitwise, and so do their evidence fields. Head and neuron swaps do not match in slot order; they match after the inverse relabeling. \(\lambda=2\) and \(B=2I\) scale the hidden series and the value series by exactly \(2\). Those series change. Their evidence does not, which is the strictly-increasing comparison rule. The write-norm series do not change, which is composition. \(A=2I\) leaves every recorded series bitwise equal on a run whose attention is not identically zero.
 
-Separate from the group action, on the same integer witness: multiplication by \(2\) and by \(1/2\) leaves the whole record bitwise equal and changes the values; multiplication by \(-2\) leaves classical and changes σ_Δ. Two different tie-free series both have classical \(1\), σ_Δ \(0\), confirmed false. Quantization with \(\mathrm{step}=\max|s|/3.5\) taken from the invariant series reproduces the quantized values and the quantized record on the gauged copy. The test prints that this assumes item 4 and does not vary the grid.
+Separate from the group action, on the same integer witness: multiplication by \(2\) and by \(1/2\) leaves the whole record bitwise equal and changes the values; multiplication by \(-2\) leaves classical and changes σ_Δ. Two different tie-free series both have classical \(1\), σ_Δ \(0\), confirmed false. Quantization with \(\mathrm{step}=\max|s|/3.5\) taken from the invariant series reproduces the quantized values and the quantized record on the gauged copy. The test does not vary the grid.
 
 The float section does not use a tolerance. The Householder built by `householder_reflection` changes the bit pattern of some integer-vector norms. The one-ulp edit above changes every evidence field. Neither is reported as invariance.
 
@@ -79,5 +79,5 @@ The audit states none. The condition used for this item is:
 
 Item 6 is not fully closed. The missing evidence is specific.
 
-- No proof, and no bitwise check, that classical, σ_Δ, confirmed, or talent stay put under a gauge element once the series they read differ by rounding. The Householder counterexample shows the series need not be bitwise identical, and the one-ulp tie shows that this is enough to change every field. The published toy and SmolLM2 matches stay empirical.
-- Whenever those series are not bitwise identical, a quantized statistic also depends on the grid. That is open item 4. The assumption used here is only the exact case: equal series, step computed from those series.
+- No proof, and no bitwise check, that classical, σ_Δ, confirmed, or talent stay put under a gauge element once the series they read differ by rounding. The Householder counterexample shows the series need not be bitwise identical, and the one-ulp tie shows that this is enough to change every field. The published toy and SmolLM2 matches of the unquantized norm and inner-product channels stay empirical.
+- Item 4 is no longer open. It names the grid and shows that preserving \(\max|x|\) preserves the step. It also shows the remaining gap for the quantized statistic: the SmolLM2 head write of layer 29, head 1, token 59 lies on a bin edge, and a gap of `1.42e-11` changes quantized classical by one polarity. That is floating-point discontinuity, not a missing description of the grid.

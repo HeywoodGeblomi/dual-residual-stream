@@ -5,7 +5,7 @@
 // dyadic scales), an invariant channel is bitwise unchanged, and so is
 // classical / sigma_delta / confirmed / talent. A one-ulp tie break is not.
 // This file does not rerun the empirical gauge sweep and does not vary the
-// quantization grid (open item 4).
+// quantization grid. Item 4 is resolved separately.
 //
 // Compile:
 //   g++ -std=c++17 -O2 -Iinclude -Ilegacy tests/test_construction_invariance.cpp -o test_construction_invariance
@@ -517,7 +517,7 @@ int main() {
 
     // --- Quantization of an exactly invariant series. Item 4 is not tested. ---
     {
-        std::printf("quantize step = max|s|/3.5 of the invariant series; item 4 is not tested\n");
+        std::printf("quantize step = max|s|/3.5 of the invariant series; this suite does not vary the grid\n");
         const drs::Params base = axis_model();
         const auto Z = one_hot(base.cfg);
         drs::Trace tr0;
