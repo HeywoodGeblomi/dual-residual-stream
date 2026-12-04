@@ -15,7 +15,7 @@ jobs:
           set -o pipefail
           make test CXX=g++ 2>&1 | tee out.txt
       - name: Every suite green
-        run: test "$(grep -c 'ALL GREEN' out.txt)" -eq 14
+        run: test "$(grep -c 'ALL GREEN' out.txt)" -eq 15
       - name: Golden numbers present and within tolerance
         run: |
           python3 - <<'EOF'
