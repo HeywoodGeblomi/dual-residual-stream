@@ -504,6 +504,7 @@ def apply_factor(model, factor: str, gen: torch.Generator) -> torch.Tensor | Non
             lam = torch.empty(ff, dtype=dtype)
             lam[0::2] = 1.7
             lam[1::2] = 1.0 / 1.7
+            # up_proj is linear. gate_proj is the SiLU argument and is not scaled.
             layer.mlp.up_proj.weight.data.mul_(lam.unsqueeze(1))
             layer.mlp.down_proj.weight.data.div_(lam.unsqueeze(0))
     if do_hp:
@@ -766,7 +767,369 @@ def tie_report(model, ids) -> dict:
     }
 
 
-def main() -> None:
+def _clone_state(model) -> dict[str, torch.Tensor]:
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+
+def rmsnorm_float64_check() -> dict:
+    """The PR #5 path: float64 activations keep the variance in float64."""
+    import inspect
+    import transformers.models.llama.modeling_llama as ml
+
+    src = inspect.getsource(ml.LlamaRMSNorm.forward)
+    patched = "torch.float64 if input_dtype == torch.float64" in src
+    d = 576
+    gen = torch.Generator().manual_seed(SEED)
+    module = ml.LlamaRMSNorm(d, eps=1e-5)
+    with torch.no_grad():
+        module.weight.fill_(1)
+        x = torch.randn(4, d, generator=gen, dtype=torch.float64) * 100
+        R = random_rotation(d, gen)
+        y = module(x)
+        y_rot = module(x @ R.T)
+        err = float((y @ R.T - y_rot).abs().max())
+    return {"patched_source": patched, "rotation_equivariance": err}
+
+
+def silu_branch_formula() -> dict:
+    """Which SwiGLU branch a negative scale may touch.
+
+    HF LlamaMLP and the toy decoder both compute
+    down(silu(gate(x)) * up(x)). up is linear. gate is the SiLU argument.
+    silu(z) - silu(-z) = z, so SiLU is not odd.
+    """
+    z = torch.tensor([-4.0, -1.7, -0.5, 0.3, 1.0, 2.5], dtype=torch.float64)
+    ident = float((torch.nn.functional.silu(z) - torch.nn.functional.silu(-z) - z).abs().max())
+    not_odd = float((torch.nn.functional.silu(z) + torch.nn.functional.silu(-z)).abs().max())
+    gen = torch.Generator().manual_seed(SEED)
+    d = 8
+    u = torch.randn(d, generator=gen, dtype=torch.float64)
+    gate = torch.randn(d, generator=gen, dtype=torch.float64)
+    ell = torch.randn(d, generator=gen, dtype=torch.float64)
+    c = torch.randn(d, generator=gen, dtype=torch.float64)
+    lam = -1.7
+    gz = torch.dot(gate, u)
+    lz = torch.dot(ell, u)
+    h = torch.nn.functional.silu(gz) * lz
+    write = h * c
+    h_lin = torch.nn.functional.silu(gz) * (lam * lz)
+    write_lin = h_lin * (c / lam)
+    h_gate = torch.nn.functional.silu(lam * gz) * lz
+    write_gate = h_gate * (c / lam)
+    return {
+        "silu_identity": ident,
+        "silu_not_odd": not_odd,
+        "linear_branch_hidden_law": float(abs(h_lin - lam * h)),
+        "linear_branch_write": float((write_lin - write).abs().max()),
+        "gate_branch_write": float((write_gate - write).abs().max()),
+    }
+
+
+def build_scale_family(n_layers: int, ff: int) -> dict[str, torch.Tensor]:
+    """Negative and mixed-sign scales. Magnitudes match the positive sweep.
+
+    random_signed draws magnitudes in [1.6, 2.6] or their reciprocals from
+    seed 20261203, then an independent sign. Neuron 0 of each layer is forced
+    negative and neuron 1 positive, so a layer cannot collapse to one sign.
+    """
+    gen = torch.Generator().manual_seed(SEED)
+    single = torch.ones(n_layers, ff, dtype=torch.float64)
+    single[0, 0] = -1.7
+    matched_neg = torch.empty(n_layers, ff, dtype=torch.float64)
+    matched_neg[:, 0::2] = -1.7
+    matched_neg[:, 1::2] = -1.0 / 1.7
+    matched_mixed = torch.empty(n_layers, ff, dtype=torch.float64)
+    matched_mixed[:, 0::2] = -1.7
+    matched_mixed[:, 1::2] = 1.0 / 1.7
+    random_signed = torch.empty(n_layers, ff, dtype=torch.float64)
+    for layer in range(n_layers):
+        u = torch.rand(ff, generator=gen, dtype=torch.float64)
+        mag = 1.6 + u
+        coin = torch.randint(0, 2, (ff,), generator=gen)
+        mag = torch.where(coin.bool(), mag, 1.0 / mag)
+        sign = torch.randint(0, 2, (ff,), generator=gen).to(torch.float64).mul_(2).sub_(1)
+        sign[0] = -1.0
+        sign[1] = 1.0
+        random_signed[layer] = sign * mag
+    return {
+        "single_-1.7": single,
+        "all_-1": torch.full((n_layers, ff), -1.0, dtype=torch.float64),
+        "all_-1.7": torch.full((n_layers, ff), -1.7, dtype=torch.float64),
+        "all_-1/1.7": torch.full((n_layers, ff), -1.0 / 1.7, dtype=torch.float64),
+        "matched_neg": matched_neg,
+        "matched_mixed": matched_mixed,
+        "random_signed": random_signed,
+    }
+
+
+def _lam_summary(lam: torch.Tensor) -> dict:
+    return {
+        "n_negative": int((lam < 0).sum()),
+        "n_positive": int((lam > 0).sum()),
+        "n_zero": int((lam == 0).sum()),
+        "min": float(lam.min()),
+        "max": float(lam.max()),
+    }
+
+
+def _scale_up_down(model, lam: torch.Tensor) -> None:
+    """ell *= λ, c /= λ. Gate fixed. up_proj is ell; down_proj is c."""
+    for i, layer in enumerate(model.model.layers):
+        scale = lam[i].to(dtype=layer.mlp.up_proj.weight.dtype)
+        layer.mlp.up_proj.weight.data.mul_(scale.unsqueeze(1))
+        layer.mlp.down_proj.weight.data.div_(scale.unsqueeze(0))
+
+
+def _scale_gate(model, lam: torch.Tensor, compensate_down: bool) -> None:
+    """Scale the SiLU branch. Not a gauge element. compensate_down also does c /= λ."""
+    for i, layer in enumerate(model.model.layers):
+        scale = lam[i].to(dtype=layer.mlp.gate_proj.weight.dtype)
+        layer.mlp.gate_proj.weight.data.mul_(scale.unsqueeze(1))
+        if compensate_down:
+            layer.mlp.down_proj.weight.data.div_(scale.unsqueeze(0))
+
+
+def _weight_scale_err(before: torch.Tensor, after: torch.Tensor, scale: torch.Tensor, rows: bool) -> float:
+    factor = scale.to(dtype=before.dtype)
+    if rows:
+        expect = before * factor.unsqueeze(1)
+    else:
+        expect = before / factor.unsqueeze(0)
+    return float((after.detach() - expect).abs().max())
+
+
+@torch.no_grad()
+def capture_neuron_view(model, ids) -> dict[str, torch.Tensor]:
+    residuals: list[torch.Tensor] = []
+    neurons: list[torch.Tensor] = []
+    handles = []
+    for layer in model.model.layers:
+        handles.append(
+            layer.register_forward_hook(
+                lambda _m, _i, out, box=residuals: box.append(out.detach())
+            )
+        )
+        handles.append(
+            layer.mlp.down_proj.register_forward_pre_hook(
+                lambda _m, args, box=neurons: box.append(args[0].detach())
+            )
+        )
+    logits = logits_of(model, ids)
+    for handle in handles:
+        handle.remove()
+    return {
+        "logits": logits[0].to(torch.float64),
+        "residual": torch.stack(residuals, 0)[:, 0].to(torch.float64),
+        "neuron": torch.stack(neurons, 0)[:, 0].to(torch.float64),
+        "down": _down_columns(model),
+    }
+
+
+def _hidden_metrics(base: torch.Tensor, new: torch.Tensor, lam: torch.Tensor) -> dict:
+    law = float((new - base * lam[:, None, :]).abs().max())
+    moved = float((new - base).abs().max())
+    peak = base.abs().argmax(dim=1)
+    b = base.gather(1, peak.unsqueeze(1)).squeeze(1)
+    n = new.gather(1, peak.unsqueeze(1)).squeeze(1)
+    meaningful = b.abs() > 1e-6
+    neg = (lam < 0) & meaningful
+    pos = (lam > 0) & meaningful
+    return {
+        "hidden_law": law,
+        "hidden_moved": moved,
+        "hidden_scale": float(base.abs().max()),
+        "sign_checked": int(neg.sum()),
+        "sign_flipped": int((neg & (b * n < 0)).sum()),
+        "pos_checked": int(pos.sum()),
+        "pos_kept": int((pos & (b * n > 0)).sum()),
+    }
+
+
+def _measure_case(base: dict, cap: dict, lam: torch.Tensor | None) -> dict:
+    write0 = neuron_contrib_norm(base["neuron"], base["down"])
+    write1 = neuron_contrib_norm(cap["neuron"], cap["down"])
+    write_abs = max_abs_diff(write0, write1)
+    entry = {
+        "logit": max_abs_diff(base["logits"], cap["logits"]),
+        "residual": max_abs_diff(base["residual"], cap["residual"]),
+        "write_abs": write_abs,
+        "write_rel": write_abs / max(float(write0.abs().max()), 1e-30),
+    }
+    if lam is not None:
+        entry.update(_hidden_metrics(base["neuron"], cap["neuron"], lam))
+    return entry
+
+
+def negative_scale_report(model, ids, family: dict[str, torch.Tensor]) -> dict:
+    """Survey λ<0 and mixed signs. Gate stays fixed on the symmetry cases."""
+    cfg = model.config
+    ff = cfg.intermediate_size
+    d = cfg.hidden_size
+    layer0 = model.model.layers[0].mlp
+    shapes = {
+        "up": list(layer0.up_proj.weight.shape),
+        "down": list(layer0.down_proj.weight.shape),
+        "gate": list(layer0.gate_proj.weight.shape),
+    }
+    if shapes["up"] != [ff, d] or shapes["down"] != [d, ff] or shapes["gate"] != [ff, d]:
+        raise RuntimeError(f"unexpected SwiGLU shapes {shapes}, ff={ff}, d={d}")
+    biases = {
+        "up": layer0.up_proj.bias is not None,
+        "down": layer0.down_proj.bias is not None,
+        "gate": layer0.gate_proj.bias is not None,
+    }
+    if any(biases.values()):
+        raise RuntimeError(f"MLP bias is present; the weight-only gauge does not cover it: {biases}")
+    saved = _clone_state(model)
+    base = capture_neuron_view(model, ids)
+    symmetries = {}
+    for name, lam in family.items():
+        model.load_state_dict(saved)
+        gates = [layer.mlp.gate_proj.weight.detach().clone() for layer in model.model.layers]
+        ups = [layer.mlp.up_proj.weight.detach().clone() for layer in model.model.layers]
+        downs = [layer.mlp.down_proj.weight.detach().clone() for layer in model.model.layers]
+        _scale_up_down(model, lam)
+        gate_err = 0.0
+        up_err = 0.0
+        down_err = 0.0
+        for i, layer in enumerate(model.model.layers):
+            gate_err = max(
+                gate_err, float((layer.mlp.gate_proj.weight.detach() - gates[i]).abs().max())
+            )
+            up_err = max(up_err, _weight_scale_err(ups[i], layer.mlp.up_proj.weight, lam[i], rows=True))
+            down_err = max(down_err, _weight_scale_err(downs[i], layer.mlp.down_proj.weight, lam[i], rows=False))
+        cap = capture_neuron_view(model, ids)
+        entry = _measure_case(base, cap, lam)
+        entry.update(_lam_summary(lam))
+        entry["gate_weight"] = gate_err
+        entry["up_weight"] = up_err
+        entry["down_weight"] = down_err
+        symmetries[name] = entry
+        del cap, gates, ups, downs
+        print(
+            f"  {name:16} neg {entry['n_negative']:5d} pos {entry['n_positive']:5d} "
+            f"logit {entry['logit']:.3e} residual {entry['residual']:.3e} "
+            f"hidden {entry['hidden_law']:.3e} moved {entry['hidden_moved']:.3e} "
+            f"write {entry['write_abs']:.3e} ({entry['write_rel']:.3e}) "
+            f"flip {entry['sign_flipped']}/{entry['sign_checked']} "
+            f"keep {entry['pos_kept']}/{entry['pos_checked']}",
+            flush=True,
+        )
+    gate_one = torch.ones(cfg.num_hidden_layers, ff, dtype=torch.float64)
+    gate_one[0, 0] = -1.0
+    gate_all = torch.full((cfg.num_hidden_layers, ff), -1.0, dtype=torch.float64)
+    gate_comp = torch.full((cfg.num_hidden_layers, ff), -1.7, dtype=torch.float64)
+    control_spec = (
+        ("gate_one_-1", gate_one, False),
+        ("gate_all_-1", gate_all, False),
+        ("gate_comp_-1.7", gate_comp, True),
+    )
+    control_out = {}
+    for name, lam, compensate in control_spec:
+        model.load_state_dict(saved)
+        _scale_gate(model, lam, compensate)
+        cap = capture_neuron_view(model, ids)
+        entry = _measure_case(base, cap, None)
+        entry["hidden_moved"] = float((cap["neuron"] - base["neuron"]).abs().max())
+        control_out[name] = entry
+        del cap
+        print(
+            f"  {name:16} CONTROL logit {entry['logit']:.3e} residual {entry['residual']:.3e} "
+            f"write {entry['write_abs']:.3e} hidden_moved {entry['hidden_moved']:.3e}",
+            flush=True,
+        )
+    model.load_state_dict(saved)
+    del saved, base
+    return {
+        "shapes": shapes,
+        "bias": biases,
+        "mlp_bias_config": bool(getattr(cfg, "mlp_bias", False)),
+        "hidden_act": str(getattr(cfg, "hidden_act", "")),
+        "symmetries": symmetries,
+        "controls": control_out,
+    }
+
+
+def survey_negative_scales(ids: torch.Tensor) -> dict:
+    patch_softmax_dtype()
+    patch_rmsnorm_dtype()
+    branch = silu_branch_formula()
+    rms = rmsnorm_float64_check()
+    print(
+        f"silu identity {branch['silu_identity']:.3e} not-odd {branch['silu_not_odd']:.3e} "
+        f"linear write {branch['linear_branch_write']:.3e} gate write {branch['gate_branch_write']:.3e}",
+        flush=True,
+    )
+    print(
+        f"RMSNorm patch {rms['patched_source']} rotation equivariance {rms['rotation_equivariance']:.3e}",
+        flush=True,
+    )
+    if not rms["patched_source"] or rms["rotation_equivariance"] > 1e-8:
+        raise RuntimeError("float64 RMSNorm variance path from PR #5 is not active")
+    if branch["linear_branch_write"] > 1e-10 or branch["gate_branch_write"] < 1e-3:
+        raise RuntimeError("SwiGLU branch formula check failed")
+    probe, _tok = load_model(torch.float32)
+    n_layers = probe.config.num_hidden_layers
+    ff = probe.config.intermediate_size
+    family = build_scale_family(n_layers, ff)
+    del probe
+    out = {
+        "seed": SEED,
+        "branch": (
+            "gate_proj -> SiLU, up_proj linear, down_proj write. "
+            "Gauge scales up_proj by lambda and down_proj by 1/lambda. Gate fixed."
+        ),
+        "formula": branch,
+        "rmsnorm": rms,
+        "dtypes": {},
+    }
+    for dtype_name, dtype in (("float32", torch.float32), ("float64", torch.float64)):
+        print(f"negative scales {dtype_name}", flush=True)
+        model, _tok = load_model(dtype)
+        untie_lm_head(model)
+        absorb_gains(model)
+        out["dtypes"][dtype_name] = negative_scale_report(model, ids, family)
+        del model
+    return out
+
+
+def _jsonable(o):
+    if isinstance(o, dict):
+        return {k: _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (float, int, str, bool)) or o is None:
+        return o
+    return o
+
+
+def merge_negative_scales(report: dict) -> None:
+    dest = ROOT / "python" / "results" / "smollm2-135m.json"
+    data = json.loads(dest.read_text())
+    data["negative_scales"] = _jsonable(report)
+    dest.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"updated {dest}", flush=True)
+
+
+def run_negative_scales_only() -> None:
+    torch.set_num_threads(4)
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    ids = prompt_ids(tok)
+    print(f"model {MODEL_ID}  tokens {ids.shape[1]}  seed {SEED}  negative scales only", flush=True)
+    report = survey_negative_scales(ids)
+    merge_negative_scales(report)
+
+
+def main(argv=None) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--negative-scales-only", action="store_true")
+    args = parser.parse_args(argv)
+    if args.negative_scales_only:
+        run_negative_scales_only()
+        return
+
     torch.set_num_threads(4)
     compile_evidence()
     check_evidence_cli()
@@ -897,6 +1260,7 @@ def main() -> None:
             "float32": fp32_gauge["orthogonal_frame"],
             "float64": fp64_gauge["orthogonal_frame"],
         },
+        "negative_scales": survey_negative_scales(ids),
         "steps": verdict_table["steps"],
         "verdict": {
             kind: {f: verdict_table["rows"][kind][f] for f in FACTORS} for kind in CHANNELS
