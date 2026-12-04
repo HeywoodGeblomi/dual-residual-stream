@@ -20,7 +20,9 @@
 //      minus_identity is -I: det(-I) = (-1)^d, so it is a rotation when d is even.
 //        E <- R E,  Q,K,O <- R Q, R K, R O,  P <- P R^T,
 //        g, ell, c <- R g, R ell, R c,  L <- L R^T.
-// (g5) and (g6) are not applied: outputs are logits (not probabilities) and eps > 0.
+// (g5) and (g6) are not fields of GaugeElement. The sweeps read logits at eps > 0.
+//      shift_unembedding and scale_global are the two maps; tests/test_g5_g6.cpp
+//      applies them where the hypotheses hold, and where they do not.
 
 #include "drs/decoder.hpp"
 
@@ -318,6 +320,83 @@ inline std::vector<double> random_reflection(std::mt19937_64& rng, int d) {
     std::vector<double> R(static_cast<std::size_t>(d * d), 0.0);
     matmul(Q.data(), H.data(), R.data(), d, d, d);
     return R;
+}
+
+// L = E^T. This is the tied unembedding with the final gain absorbed into the identity.
+// (g5) and (g6) are not symmetries of a parameter that stores only this one matrix.
+inline void tie_unembedding(Params& p) {
+    const int d = p.cfg.d_model;
+    const int V = p.cfg.vocab;
+    p.L.assign(static_cast<std::size_t>(V * d), 0.0);
+    for (int v = 0; v < V; ++v) {
+        for (int i = 0; i < d; ++i) {
+            p.L[static_cast<std::size_t>(v * d + i)] = p.E[static_cast<std::size_t>(i * V + v)];
+        }
+    }
+}
+
+inline bool unembedding_matches_embedding(const Params& p) {
+    const int d = p.cfg.d_model;
+    const int V = p.cfg.vocab;
+    if (static_cast<int>(p.L.size()) != V * d || static_cast<int>(p.E.size()) != d * V) return false;
+    for (int v = 0; v < V; ++v) {
+        for (int i = 0; i < d; ++i) {
+            if (p.L[static_cast<std::size_t>(v * d + i)] != p.E[static_cast<std::size_t>(i * V + v)]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// (g5) L <- L + 1 c^T. Each vocabulary row gains the same c.
+// Logits at a token move by the scalar c · N(x). Softmax does not move.
+// E is left alone, so a tied head (L = E^T) becomes untied.
+inline void shift_unembedding(Params& p, const std::vector<double>& c) {
+    const int d = p.cfg.d_model;
+    const int V = p.cfg.vocab;
+    if (static_cast<int>(c.size()) != d) throw std::runtime_error("logit shift c has the wrong width");
+    for (int v = 0; v < V; ++v) {
+        for (int i = 0; i < d; ++i) {
+            p.L[static_cast<std::size_t>(v * d + i)] += c[static_cast<std::size_t>(i)];
+        }
+    }
+}
+
+// Tied storage has one matrix. The same additive update hits every embedding column and every head row.
+// This is not (g5): the embedding changes, so the function changes.
+inline void shift_tied_parameter(Params& p, const std::vector<double>& c) {
+    shift_unembedding(p, c);
+    const int d = p.cfg.d_model;
+    const int V = p.cfg.vocab;
+    if (static_cast<int>(c.size()) != d) throw std::runtime_error("logit shift c has the wrong width");
+    for (int i = 0; i < d; ++i) {
+        for (int v = 0; v < V; ++v) {
+            p.E[static_cast<std::size_t>(i * V + v)] += c[static_cast<std::size_t>(i)];
+        }
+    }
+}
+
+// (g6) alpha > 0 acts by E, O_h, c_j <- alpha E, alpha O_h, alpha c_j.
+// L is not scaled. N_0(alpha x) = N_0(x), so logits are unchanged when eps = 0.
+// At eps > 0 the normalized reads move and the function moves.
+inline void scale_global(Params& p, double alpha) {
+    if (!(alpha > 0.0) || !std::isfinite(alpha)) {
+        throw std::runtime_error("global scale alpha must be positive and finite");
+    }
+    for (double& x : p.E) x *= alpha;
+    for (LayerWeights& Lw : p.layers) {
+        for (double& x : Lw.O) x *= alpha;
+        for (double& x : Lw.cdir) x *= alpha;
+    }
+}
+
+// Not (g6). Tied storage scales the head with the embedding.
+inline void scale_unembedding(Params& p, double alpha) {
+    if (!(alpha > 0.0) || !std::isfinite(alpha)) {
+        throw std::runtime_error("global scale alpha must be positive and finite");
+    }
+    for (double& x : p.L) x *= alpha;
 }
 
 }  // namespace drs

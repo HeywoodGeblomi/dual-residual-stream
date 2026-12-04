@@ -12,6 +12,10 @@ RMSNorm gains are absorbed into the maps that read them (arXiv:2612.02679
 §3.3) and the norm scales are set to 1 before the gauge of §3.4 is applied.
 A tied lm_head is cloned first so the final gain is absorbed only into the
 unembedding.
+
+`python3 python/checkpoint_gauge.py --g5-g6` is a separate probe of (g5) and
+(g6). It writes python/results/smollm2-135m-g5-g6.json and does not touch the
+measurement grid in python/results/smollm2-135m.json.
 """
 
 from __future__ import annotations
@@ -1278,5 +1282,361 @@ def main(argv=None) -> None:
     print(f"\nwrote {dest}", flush=True)
 
 
+def _head_tied(model) -> bool:
+    return model.model.embed_tokens.weight.data_ptr() == model.lm_head.weight.data_ptr()
+
+
+def _untie_head(model) -> None:
+    """Clone lm_head so a later update of L does not write the embedding."""
+    if _head_tied(model):
+        model.lm_head.weight = nn.Parameter(model.lm_head.weight.detach().clone())
+    model.config.tie_word_embeddings = False
+    tied = getattr(model, "all_tied_weights_keys", None)
+    if isinstance(tied, dict):
+        tied.pop("lm_head.weight", None)
+    if _head_tied(model):
+        raise RuntimeError("lm_head is still the embedding tensor")
+
+
+def _rms_modules(model) -> list:
+    return [m for m in model.modules() if m.__class__.__name__.endswith("RMSNorm")]
+
+
+def _set_eps(model, eps: float) -> int:
+    model.config.rms_norm_eps = eps
+    mods = _rms_modules(model)
+    if not mods:
+        raise RuntimeError("no RMSNorm modules")
+    for mod in mods:
+        mod.variance_epsilon = eps
+    return len(mods)
+
+
+def _assert_no_output_bias(model) -> None:
+    for layer in model.model.layers:
+        if layer.self_attn.o_proj.bias is not None or layer.mlp.down_proj.bias is not None:
+            raise RuntimeError("output bias is outside the (g6) action")
+
+
+def _scale_g6(model, alpha: float, scale_head: bool) -> None:
+    """E, O_h, c_j <- alpha * those. scale_head is the tied-storage counterexample, not (g6)."""
+    if not scale_head and _head_tied(model):
+        raise RuntimeError("cannot scale E without scaling a tied head")
+    model.model.embed_tokens.weight.data.mul_(alpha)
+    if scale_head and not _head_tied(model):
+        model.lm_head.weight.data.mul_(alpha)
+    for layer in model.model.layers:
+        layer.self_attn.o_proj.weight.data.mul_(alpha)
+        layer.mlp.down_proj.weight.data.mul_(alpha)
+
+
+def _scale_embedding_only(model, alpha: float) -> None:
+    if _head_tied(model):
+        raise RuntimeError("E-only scale would also scale a tied head")
+    model.model.embed_tokens.weight.data.mul_(alpha)
+
+
+@torch.no_grad()
+def _logits_and_final(model, ids) -> tuple[torch.Tensor, torch.Tensor]:
+    box: dict[str, torch.Tensor] = {}
+
+    def keep(_module, _inputs, out):
+        box["h"] = out.detach()
+
+    handle = model.model.norm.register_forward_hook(keep)
+    try:
+        logits = model(ids).logits.detach()
+    finally:
+        handle.remove()
+    if "h" not in box:
+        raise RuntimeError("final RMSNorm did not run")
+    return logits[0].to(torch.float64), box["h"][0].to(torch.float64)
+
+
+def _prob_max(a: torch.Tensor, b: torch.Tensor) -> float:
+    pa = torch.softmax(a, dim=-1)
+    pb = torch.softmax(b, dim=-1)
+    return max_abs_diff(pa, pb)
+
+
+def _shift_spread(a: torch.Tensor, b: torch.Tensor) -> float:
+    delta = b - a
+    return float((delta.max(dim=-1).values - delta.min(dim=-1).values).max())
+
+
+def _shift_fit(base: torch.Tensor, shifted: torch.Tensor, hidden: torch.Tensor, c: torch.Tensor) -> float:
+    pred = hidden @ c
+    return float((shifted - base - pred.unsqueeze(1)).abs().max())
+
+
+def _load_fresh():
+    from transformers import AutoModelForCausalLM
+
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID, dtype=torch.float64, attn_implementation="eager"
+    )
+    model.eval()
+    return model
+
+
+def main_g5_g6() -> None:
+    """(g5) and (g6) against the shipped SmolLM2-135M weights.
+
+    The released head is tied and rms_norm_eps > 0, so neither map is a symmetry
+    of that checkpoint. An untied clone and an eps=0 copy are different models.
+    """
+    import gc
+
+    torch.set_num_threads(4)
+    patch_softmax_dtype()
+    patch_rmsnorm_dtype()
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    ids = prompt_ids(tok)
+    alpha = 1.7
+    c_std = 0.05
+
+    print(f"g5/g6 probe  model {MODEL_ID}  tokens {ids.shape[1]}  seed {SEED}", flush=True)
+    probe = _load_fresh()
+    _assert_no_output_bias(probe)
+    gen = torch.Generator(device="cpu")
+    gen.manual_seed(SEED)
+    c = torch.randn(probe.config.hidden_size, generator=gen, dtype=torch.float64) * c_std
+    shipped = {
+        "tied_lm_head": _head_tied(probe),
+        "tie_word_embeddings": bool(probe.config.tie_word_embeddings),
+        "rms_norm_eps": float(probe.config.rms_norm_eps),
+        "rms_modules": len(_rms_modules(probe)),
+        "module_eps": sorted({float(m.variance_epsilon) for m in _rms_modules(probe)}),
+        "hidden_size": int(probe.config.hidden_size),
+        "vocab_size": int(probe.config.vocab_size),
+        "num_hidden_layers": int(probe.config.num_hidden_layers),
+        "float64_rmsnorm_variance": True,
+        "output_bias": False,
+    }
+    print("shipped", shipped, flush=True)
+    if not shipped["tied_lm_head"] or not (shipped["rms_norm_eps"] > 0.0):
+        raise RuntimeError("expected a tied head and eps > 0 on the shipped checkpoint")
+
+    acc = {"sum": 0.0, "n": 0}
+
+    def residual_var(_module, _inputs, out):
+        acc["sum"] += float(out.detach().to(torch.float64).pow(2).mean())
+        acc["n"] += 1
+
+    handles = [layer.register_forward_hook(residual_var) for layer in probe.model.layers]
+    base_logits, base_h = _logits_and_final(probe, ids)
+    for handle in handles:
+        handle.remove()
+    mean_var = acc["sum"] / acc["n"]
+    print(f"shipped forward  logit_abs {float(base_logits.abs().max()):.6g}  "
+          f"mean residual |x|^2/d {mean_var:.6g}  final dtype {base_h.dtype}", flush=True)
+    del probe
+    gc.collect()
+
+    def compare(name: str, logits: torch.Tensor, hidden: torch.Tensor | None = None) -> dict:
+        row = {
+            "logit_max": max_abs_diff(base_logits, logits),
+            "prob_max": _prob_max(base_logits, logits),
+            "logit_abs": float(logits.abs().max()),
+        }
+        if hidden is not None:
+            row["final_hidden_max"] = max_abs_diff(base_h, hidden)
+            row["shift_spread"] = _shift_spread(base_logits, logits)
+            row["shift_fit"] = _shift_fit(base_logits, logits, base_h, c)
+        print(f"{name}  " + "  ".join(f"{k} {v:.6g}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()),
+              flush=True)
+        return row
+
+    # (g5) on a cloned, untied head. Probabilities of the shipped function should hold.
+    # The parameter is no longer the tied checkpoint.
+    g5 = _load_fresh()
+    _untie_head(g5)
+    g5.lm_head.weight.data.add_(c.to(dtype=g5.lm_head.weight.dtype).unsqueeze(0))
+    g5_logits, g5_h = _logits_and_final(g5, ids)
+    g5_row = compare("g5 cloned head", g5_logits, g5_h)
+    g5_row["tied_after"] = _head_tied(g5)
+    del g5, g5_logits, g5_h
+    gc.collect()
+
+    # Same additive update on the shared tied matrix. The embedding moves.
+    g5t = _load_fresh()
+    if not _head_tied(g5t):
+        raise RuntimeError("tied-storage probe lost the tie on load")
+    g5t.model.embed_tokens.weight.data.add_(c.to(dtype=g5t.model.embed_tokens.weight.dtype).unsqueeze(0))
+    if not _head_tied(g5t):
+        raise RuntimeError("adding to the embedding broke the tie")
+    g5t_logits, g5t_h = _logits_and_final(g5t, ids)
+    g5_tied_row = compare("g5 tied storage", g5t_logits, g5t_h)
+    g5_tied_row["tied_after"] = True
+    del g5t, g5t_logits, g5t_h
+    gc.collect()
+
+    def load_eps(eps: float, untie: bool):
+        model = _load_fresh()
+        if untie:
+            _untie_head(model)
+        nmods = _set_eps(model, eps)
+        if untie and _head_tied(model):
+            raise RuntimeError("untie failed")
+        if (not untie) and (not _head_tied(model)):
+            raise RuntimeError("tied probe is not tied")
+        return model, nmods
+
+    # eps = 0 copy, head still numerically the embedding (untied storage, same values).
+    # This forward is the baseline for the scale probes. It is not the shipped model.
+    eps0, nmods = load_eps(0.0, untie=True)
+    eps0_logits, eps0_h = _logits_and_final(eps0, ids)
+    eps0_vs_shipped = compare("eps=0 untied copy vs shipped", eps0_logits)
+    eps0_vs_shipped["rms_modules_set"] = nmods
+    del eps0
+    gc.collect()
+
+    g6 = load_eps(0.0, untie=True)[0]
+    _scale_g6(g6, alpha, scale_head=False)
+    g6_logits, _g6_h = _logits_and_final(g6, ids)
+    g6_row = {
+        "logit_max": max_abs_diff(eps0_logits, g6_logits),
+        "prob_max": _prob_max(eps0_logits, g6_logits),
+        "tied_after": _head_tied(g6),
+        "compared_to": "eps=0 untied copy, not the shipped checkpoint",
+    }
+    print(f"g6 eps=0 untied  logit {g6_row['logit_max']:.6g}  prob {g6_row['prob_max']:.6g}", flush=True)
+    del g6, g6_logits, _g6_h
+    gc.collect()
+
+    eonly = load_eps(0.0, untie=True)[0]
+    _scale_embedding_only(eonly, alpha)
+    eonly_logits, _ = _logits_and_final(eonly, ids)
+    eonly_row = {
+        "logit_max": max_abs_diff(eps0_logits, eonly_logits),
+        "prob_max": _prob_max(eps0_logits, eonly_logits),
+        "compared_to": "eps=0 untied copy",
+    }
+    print(f"g6 control E only  logit {eonly_row['logit_max']:.6g}  prob {eonly_row['prob_max']:.6g}", flush=True)
+    del eonly, eonly_logits
+    gc.collect()
+
+    # Shipped eps, untied head, paper's scale. Not exact, and the head is no longer tied.
+    g6_eps = load_eps(float(shipped["rms_norm_eps"]), untie=True)[0]
+    _scale_g6(g6_eps, alpha, scale_head=False)
+    g6e_logits, _ = _logits_and_final(g6_eps, ids)
+    g6_eps_row = compare("g6 shipped-eps untied", g6e_logits)
+    g6_eps_row["tied_after"] = False
+    g6_eps_row["compared_to"] = "shipped forward (untie does not change the values)"
+    del g6_eps, g6e_logits
+    gc.collect()
+
+    # eps = 0 but the shared tied matrix is scaled, so L scales with E.
+    tied_scale = load_eps(0.0, untie=False)[0]
+    _scale_g6(tied_scale, alpha, scale_head=True)
+    if not _head_tied(tied_scale):
+        raise RuntimeError("tied scale split the head from the embedding")
+    tied_logits, _ = _logits_and_final(tied_scale, ids)
+    versus_alpha = max_abs_diff(tied_logits, alpha * eps0_logits)
+    mag = max(float(tied_logits.abs().max()), 1.0)
+    g6_tied_row = {
+        "logit_max_vs_eps0": max_abs_diff(eps0_logits, tied_logits),
+        "prob_max_vs_eps0": _prob_max(eps0_logits, tied_logits),
+        "versus_alpha_logits": versus_alpha,
+        "versus_alpha_rel": versus_alpha / mag,
+        "tied_after": True,
+        "compared_to": "eps=0 copy with the same numerical head, not the shipped eps",
+    }
+    print(
+        f"g6 eps=0 tied  logit {g6_tied_row['logit_max_vs_eps0']:.6g}  "
+        f"versus_alpha {versus_alpha:.6g}  rel {versus_alpha / mag:.6g}",
+        flush=True,
+    )
+    del tied_scale, tied_logits
+    gc.collect()
+
+    # eps comparable to a constant of order 1, so the eps term is not hidden by a large residual.
+    eps1, _ = load_eps(1.0, untie=True)
+    eps1_logits, _ = _logits_and_final(eps1, ids)
+    del eps1
+    gc.collect()
+    g6_big = load_eps(1.0, untie=True)[0]
+    _scale_g6(g6_big, alpha, scale_head=False)
+    big_logits, _ = _logits_and_final(g6_big, ids)
+    g6_eps1_row = {
+        "logit_max": max_abs_diff(eps1_logits, big_logits),
+        "prob_max": _prob_max(eps1_logits, big_logits),
+        "eps1_vs_shipped_logit": max_abs_diff(base_logits, eps1_logits),
+        "compared_to": "eps=1 untied copy",
+    }
+    print(f"g6 eps=1 untied  logit {g6_eps1_row['logit_max']:.6g}  prob {g6_eps1_row['prob_max']:.6g}", flush=True)
+    del g6_big, big_logits, eps1_logits
+    gc.collect()
+
+    out = {
+        "model": MODEL_ID,
+        "seed": SEED,
+        "tokens": int(ids.shape[1]),
+        "alpha": alpha,
+        "c_std": c_std,
+        "c_norm": float(c.norm()),
+        "prompt": "same text as the channel gauge, first 64 tokens",
+        "float64_rmsnorm_variance": True,
+        "mean_residual_var": mean_var,
+        "shipped": shipped,
+        "deviates_from_shipped": {
+            "g5_cloned_head": "lm_head was cloned; the shipped tensor is tied",
+            "g6_eps0": "every RMSNorm epsilon was set to 0 and the head was cloned",
+            "g6_eps1": "every RMSNorm epsilon was set to 1 and the head was cloned",
+        },
+        "g5_cloned_head": g5_row,
+        "g5_tied_storage": g5_tied_row,
+        "eps0_untied_vs_shipped": eps0_vs_shipped,
+        "g6_eps0_untied": g6_row,
+        "g6_embedding_only_eps0": eonly_row,
+        "g6_shipped_eps_untied": g6_eps_row,
+        "g6_eps0_tied_storage": g6_tied_row,
+        "g6_eps1_untied": g6_eps1_row,
+        "item_5": "not closed for the shipped checkpoint: tied lm_head and rms_norm_eps > 0",
+    }
+    dest = ROOT / "python" / "results" / "smollm2-135m-g5-g6.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(out, indent=2) + "\n")
+    print(f"wrote {dest}", flush=True)
+
+    problems = []
+    if g5_row["prob_max"] > 1e-8:
+        problems.append("g5 cloned head moved probabilities")
+    if g5_row["logit_max"] < 1e-2:
+        problems.append("g5 cloned head did not move logits")
+    if g5_row["shift_spread"] > 1e-6:
+        problems.append("g5 cloned head logit shift is not constant across the vocabulary")
+    if g5_row["shift_fit"] > 1e-6:
+        problems.append("g5 cloned head shift is not c · h")
+    if g5_row["tied_after"]:
+        problems.append("g5 cloned head is still tied")
+    if g5_tied_row["prob_max"] < 1e-3:
+        problems.append("g5 on the tied matrix did not move probabilities")
+    if g6_row["logit_max"] > 1e-5:
+        problems.append("g6 at eps=0 on an untied copy moved logits")
+    if g6_row["tied_after"]:
+        problems.append("g6 eps=0 copy is still tied")
+    if eonly_row["logit_max"] < 1e-2:
+        problems.append("scaling E alone at eps=0 did not move logits")
+    if g6_tied_row["versus_alpha_rel"] > 1e-5:
+        problems.append("tied scale at eps=0 did not multiply logits by alpha")
+    if g6_tied_row["logit_max_vs_eps0"] < 1e-2:
+        problems.append("tied scale at eps=0 left logits unchanged")
+    if g6_eps1_row["logit_max"] < 1e-2:
+        problems.append("g6 at eps=1 did not move logits")
+    if problems:
+        for item in problems:
+            print("FAIL", item, flush=True)
+        raise SystemExit(1)
+    print("g5/g6 probe matches the paper on the modified copies; shipped checkpoint is tied with eps>0", flush=True)
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "--g5-g6":
+        main_g5_g6()
+    else:
+        main()
