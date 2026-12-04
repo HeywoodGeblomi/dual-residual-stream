@@ -1,0 +1,87 @@
+{
+  "model": "HuggingFaceTB/SmolLM2-135M",
+  "seed": 20261203,
+  "tokens": 64,
+  "alpha": 1.7,
+  "c_std": 0.05,
+  "c_norm": 1.1932340026787285,
+  "prompt": "same text as the channel gauge, first 64 tokens",
+  "float64_rmsnorm_variance": true,
+  "mean_residual_var": 5920.134168059054,
+  "shipped": {
+    "tied_lm_head": true,
+    "tie_word_embeddings": true,
+    "rms_norm_eps": 1e-05,
+    "rms_modules": 61,
+    "module_eps": [
+      1e-05
+    ],
+    "hidden_size": 576,
+    "vocab_size": 49152,
+    "num_hidden_layers": 30,
+    "float64_rmsnorm_variance": true,
+    "output_bias": false
+  },
+  "deviates_from_shipped": {
+    "g5_cloned_head": "lm_head was cloned; the shipped tensor is tied",
+    "g6_eps0": "every RMSNorm epsilon was set to 0 and the head was cloned",
+    "g6_eps1": "every RMSNorm epsilon was set to 1 and the head was cloned"
+  },
+  "g5_cloned_head": {
+    "logit_max": 3.0899741275150134,
+    "prob_max": 1.1546319456101628e-14,
+    "logit_abs": 32.10726462669365,
+    "final_hidden_max": 0.0,
+    "shift_spread": 2.113864638886298e-13,
+    "shift_fit": 1.0835776720341528e-13,
+    "tied_after": false
+  },
+  "g5_tied_storage": {
+    "logit_max": 18.422623905017424,
+    "prob_max": 0.380959603300118,
+    "logit_abs": 35.52013675064555,
+    "final_hidden_max": 8.550407015507602,
+    "shift_spread": 13.258611921629939,
+    "shift_fit": 17.252592397287795,
+    "tied_after": true
+  },
+  "eps0_untied_vs_shipped": {
+    "logit_max": 0.007954372569107804,
+    "prob_max": 0.0003873032349415162,
+    "logit_abs": 31.36158544208427,
+    "rms_modules_set": 61
+  },
+  "g6_eps0_untied": {
+    "logit_max": 2.007283228522283e-13,
+    "prob_max": 6.328271240363392e-15,
+    "tied_after": false,
+    "compared_to": "eps=0 untied copy, not the shipped checkpoint"
+  },
+  "g6_embedding_only_eps0": {
+    "logit_max": 13.206440149415904,
+    "prob_max": 0.3503482605402256,
+    "compared_to": "eps=0 untied copy"
+  },
+  "g6_shipped_eps_untied": {
+    "logit_max": 0.005201705121990585,
+    "prob_max": 0.0002534803270080044,
+    "logit_abs": 31.360944469650644,
+    "tied_after": false,
+    "compared_to": "shipped forward (untie does not change the values)"
+  },
+  "g6_eps0_tied_storage": {
+    "logit_max_vs_eps0": 21.953109809458994,
+    "prob_max_vs_eps0": 0.6436853304877272,
+    "versus_alpha_logits": 3.268496584496461e-13,
+    "versus_alpha_rel": 6.130573510878035e-15,
+    "tied_after": true,
+    "compared_to": "eps=0 copy with the same numerical head, not the shipped eps"
+  },
+  "g6_eps1_untied": {
+    "logit_max": 35.4302211942564,
+    "prob_max": 0.5883445947820173,
+    "eps1_vs_shipped_logit": 31.414389328614895,
+    "compared_to": "eps=1 untied copy"
+  },
+  "item_5": "not closed for the shipped checkpoint: tied lm_head and rms_norm_eps > 0"
+}
