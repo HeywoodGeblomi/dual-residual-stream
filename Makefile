@@ -12,7 +12,7 @@ LEGACY_TESTS := \
 	test_prod_facade \
 	test_relational_facade
 
-NEW_TESTS := test_legacy_repro test_invariance test_sigma_negation test_orthogonal_frame test_grid_invariance test_g5_g6
+NEW_TESTS := test_legacy_repro test_invariance test_sigma_negation test_orthogonal_frame test_grid_invariance test_g5_g6 test_negative_scales
 
 .PHONY: all test clean legacy new $(LEGACY_TESTS) $(NEW_TESTS)
 
@@ -74,6 +74,10 @@ test_grid_invariance: | $(BUILD)
 test_g5_g6: | $(BUILD)
 	$(CXX) $(CXXFLAGS) -Iinclude -Ilegacy tests/test_g5_g6.cpp -o $(BUILD)/test_g5_g6
 	./$(BUILD)/test_g5_g6
+
+test_negative_scales: | $(BUILD)
+	$(CXX) $(CXXFLAGS) -Iinclude -Ilegacy tests/test_negative_scales.cpp -o $(BUILD)/test_negative_scales
+	./$(BUILD)/test_negative_scales
 
 clean:
 	rm -rf $(BUILD)

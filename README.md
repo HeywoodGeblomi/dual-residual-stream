@@ -90,7 +90,7 @@ The group, per §3.4:
 | (g3) head π | swaps heads inside a key-value group | the multiset of head readings |
 | (g3) neuron π | cycles neurons inside a block | the multiset of neuron readings |
 
-The factor named \(R\) in the main sweep is drawn in `SO(d)`. The paper's (g4) is the full `O(d)`. `tests/test_orthogonal_frame.cpp` also draws det `-1` elements. \(\det(-I)=+1\) at the even widths used here, so `-I` is not that reflection. A reflection preserves norms, inner products, write norms, and logits at float64 rounding. The sweep uses positive `λ`. The paper allows every nonzero real; `silu(z) - silu(-z) = z`, so flipping the **gate** is not a symmetry, while flipping the sign of `λ` on `(ℓ, c)` still preserves the function. One negative-`λ` probe checks that. The sweep still does not apply (g5) or (g6): it reads logits at `ε = 1e-5 > 0`. `tests/test_g5_g6.cpp` applies those two maps on a toy model whose tying and `ε` are set in the test.
+The factor named \(R\) in the main sweep is drawn in `SO(d)`. The paper's (g4) is the full `O(d)`. `tests/test_orthogonal_frame.cpp` also draws det `-1` elements. \(\det(-I)=+1\) at the even widths used here, so `-I` is not that reflection. A reflection preserves norms, inner products, write norms, and logits at float64 rounding. The main sweep uses positive `λ`. The paper allows every nonzero real. `ℓ` is the linear branch and the gate is the SiLU argument. `silu(z) - silu(-z) = z`, so a negative scale on the gate is not a symmetry. Scaling `(ℓ, c)` by `λ` and `1/λ`, gate fixed, preserves the write for every nonzero `λ`, including mixed signs. `tests/test_negative_scales.cpp` surveys that on the toy model. The SmolLM2 block `negative_scales` is the same survey. The sweep still does not apply (g5) or (g6): it reads logits at `ε = 1e-5 > 0`. `tests/test_g5_g6.cpp` applies those two maps on a toy model whose tying and `ε` are set in the test.
 
 Swapping two heads across groups without their `K` and `P` is not in the group. The test checks that this moves the logits, and that a real key-value group swap (which moves `K`, `P`, and the heads together) does not.
 
@@ -185,7 +185,7 @@ The test asserts the transformation laws, the indexed activation pattern in the 
 
 Two controls outside the table:
 
-- Negative `λ = -1.7` on one neuron leaves logits and the stream alone (error about `1e-16`) and scales that hidden by `-1.7`. The exact evidence stays degenerate. The residual write's norm is unchanged.
+- Negative and mixed-sign `λ`, gate fixed, leave logits and the neuron write norm at about `1e-16` and scale each hidden by its own `λ` (`tests/test_negative_scales.cpp`). A negative scale on the gate moves logits: one gate by `0.123`, every gate by `0.856`. The single-neuron probe `λ = -1.7` is one element of that survey. Its exact evidence stays degenerate.
 - A key-value group swap leaves logits alone (error about `1e-16`) and permutes head outputs. A cross-group swap of `Q` and `O` only moves logits by `1.017`.
 
 ## Checkpoint gauge
