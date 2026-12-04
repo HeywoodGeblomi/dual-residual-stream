@@ -33,6 +33,7 @@ tests/test_legacy_repro.cpp         legacy path on the upstream vectors
 tests/test_invariance.cpp           gauge laws and the invariance tables
 tests/test_sigma_negation.cpp       negation of σ_Δ, pinned to the legacy definition
 tests/test_orthogonal_frame.cpp     det -1 frames and -I on the toy decoder
+tests/test_g5_g6.cpp                (g5) logit shift and (g6) global scale
 python/checkpoint_gauge.py          optional real-checkpoint gauge (not in make test)
 tools/series_evidence.cpp           batches the legacy primitive for that script
 Makefile
@@ -89,7 +90,7 @@ The group, per §3.4:
 | (g3) head π | swaps heads inside a key-value group | the multiset of head readings |
 | (g3) neuron π | cycles neurons inside a block | the multiset of neuron readings |
 
-The factor named \(R\) in the main sweep is drawn in `SO(d)`. The paper's (g4) is the full `O(d)`. `tests/test_orthogonal_frame.cpp` also draws det `-1` elements. \(\det(-I)=+1\) at the even widths used here, so `-I` is not that reflection. A reflection preserves norms, inner products, write norms, and logits at float64 rounding. The sweep uses positive `λ`. The paper allows every nonzero real; `silu(z) - silu(-z) = z`, so flipping the **gate** is not a symmetry, while flipping the sign of `λ` on `(ℓ, c)` still preserves the function. One negative-`λ` probe checks that. (g5) and (g6) are not applied: outputs are logits and `ε = 1e-5 > 0`.
+The factor named \(R\) in the main sweep is drawn in `SO(d)`. The paper's (g4) is the full `O(d)`. `tests/test_orthogonal_frame.cpp` also draws det `-1` elements. \(\det(-I)=+1\) at the even widths used here, so `-I` is not that reflection. A reflection preserves norms, inner products, write norms, and logits at float64 rounding. The sweep uses positive `λ`. The paper allows every nonzero real; `silu(z) - silu(-z) = z`, so flipping the **gate** is not a symmetry, while flipping the sign of `λ` on `(ℓ, c)` still preserves the function. One negative-`λ` probe checks that. The sweep still does not apply (g5) or (g6): it reads logits at `ε = 1e-5 > 0`. `tests/test_g5_g6.cpp` applies those two maps on a toy model whose tying and `ε` are set in the test.
 
 Swapping two heads across groups without their `K` and `P` is not in the group. The test checks that this moves the logits, and that a real key-value group swap (which moves `K`, `P`, and the heads together) does not.
 
@@ -101,7 +102,7 @@ C++17. The only dependency is the standard library.
 make test
 ```
 
-That builds and runs the upstream suite, `test_legacy_repro`, `test_sigma_negation`, and `test_invariance`. Each prints `ALL GREEN`.
+That builds and runs the upstream suite and every suite under `tests/`. Each prints `ALL GREEN`.
 
 `test_legacy_repro` runs `dual_residual::evidence` on the upstream generators (`sorted`, `reverse`, `equal_heavy`, `noisy_ramp_confirmed`, `biased_walk_t2`, `moderate_local_disorder`, `all_ties`) and checks the goldens in `legacy/verify/expected_results.json`. The production and relational facades match the core on those vectors. The same arrays, placed in one residual coordinate, match again when read back through `drs::measure_channel`.
 
@@ -195,7 +196,10 @@ Two controls outside the table:
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r python/requirements.txt
 python3 python/checkpoint_gauge.py
+python3 python/checkpoint_gauge.py --g5-g6
 ```
+
+`--g5-g6` is the separate logit-shift and global-scale probe. It writes `python/results/smollm2-135m-g5-g6.json` and does not rewrite the measurement grid above. The shipped checkpoint ties the head and uses `ε > 0`, so that file is not a claim that (g5) or (g6) is a symmetry of the released weights. The reading is item 5 of the geometric audit.
 
 The script compiles `tools/series_evidence.cpp` against `legacy/dual_residual.hpp` and sends every series through that primitive. RMSNorm gains are absorbed into the maps that read them, and a tied `lm_head` is cloned before the final gain is absorbed. The rotary torus uses the planes this checkpoint's RoPE actually rotates, coordinate `i` with `i + head_dim/2`.
 
